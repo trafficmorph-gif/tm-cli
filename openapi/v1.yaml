@@ -1174,12 +1174,13 @@ paths:
       summary: Get a single run's full detail
       description: "Returns the run's complete metric set: response-code distribution,\
         \ latency quantiles, RPS / latency time series, secondary stats from response\
-        \ scripts, the auto-comparison snapshot against baseline, and the verdict\
-        \ reasoning. This is the endpoint a CI step polls after `/profiles/{id}/start`\
-        \ to decide pass/fail. `thresholdStatus` is `PASS` or `FAIL` against the profile's\
-        \ own thresholds (null when it has none) and, unlike `autoVerdict`, is set\
-        \ as soon as the row exists; `thresholdResults` lists each threshold with\
-        \ the run's `actual` value."
+        \ scripts (a JSON string; `steps` breaks follow-ups down by script step with\
+        \ status counts and p50/p95/p99 ms), the auto-comparison snapshot against\
+        \ baseline, and the verdict reasoning. This is the endpoint a CI step polls\
+        \ after `/profiles/{id}/start` to decide pass/fail. `thresholdStatus` is `PASS`\
+        \ or `FAIL` against the profile's own thresholds (null when it has none) and,\
+        \ unlike `autoVerdict`, is set as soon as the row exists; `thresholdResults`\
+        \ lists each threshold with the run's `actual` value."
       operationId: getHistoryItem
       parameters:
       - name: id
