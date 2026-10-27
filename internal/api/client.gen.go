@@ -503,6 +503,12 @@ type ApiRunStatusResponse struct {
 	// RecentBuckets Most recent 5-second buckets, oldest first (at most 12, i.e. one minute).
 	RecentBuckets *[]RunStatusBucket `json:"recentBuckets,omitempty"`
 
+	// RefreshFailed Init-script refreshes that failed; the run kept its previous values.
+	RefreshFailed *int64 `json:"refreshFailed,omitempty"`
+
+	// RefreshOk Init-script refreshes (`$refreshIn` timer or `$refreshOn` status) that swapped in new values.
+	RefreshOk *int64 `json:"refreshOk,omitempty"`
+
 	// Region Dispatch region code; null when idle.
 	Region *string `json:"region,omitempty"`
 

@@ -2219,6 +2219,16 @@ components:
           type: integer
           description: Response-script invocations that threw.
           format: int64
+        refreshOk:
+          type: integer
+          description: Init-script refreshes (`$refreshIn` timer or `$refreshOn` status)
+            that swapped in new values.
+          format: int64
+        refreshFailed:
+          type: integer
+          description: Init-script refreshes that failed; the run kept its previous
+            values.
+          format: int64
         generatorSaturated:
           type: boolean
           description: The load generator can't fire ticks at the configured rate
