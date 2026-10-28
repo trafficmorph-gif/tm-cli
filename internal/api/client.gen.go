@@ -104,6 +104,24 @@ func (e ApiProfileRequestInterpolationMode) Valid() bool {
 	}
 }
 
+// Defines values for ApiProfileRequestLoadModel.
+const (
+	RPS   ApiProfileRequestLoadModel = "RPS"
+	USERS ApiProfileRequestLoadModel = "USERS"
+)
+
+// Valid indicates whether the value is a known member of the ApiProfileRequestLoadModel enum.
+func (e ApiProfileRequestLoadModel) Valid() bool {
+	switch e {
+	case RPS:
+		return true
+	case USERS:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApiRunStatusResponseStatus.
 const (
 	COMPLETED ApiRunStatusResponseStatus = "COMPLETED"
@@ -417,9 +435,12 @@ type ApiProfileRequest struct {
 
 	// InterpolationMode How RPS is interpolated between curve points: `SPLINE` (smooth) or `LINEAR`. Null keeps the current mode (`SPLINE` for new profiles).
 	InterpolationMode *ApiProfileRequestInterpolationMode `json:"interpolationMode,omitempty"`
-	Loop              *bool                               `json:"loop,omitempty"`
-	Name              string                              `json:"name"`
-	Points            []TrafficProfilePointRequest        `json:"points"`
+
+	// LoadModel What the curve's y means: `RPS` (requests per second, sent regardless of response times) or `USERS` (concurrent users; each sends a request, waits for it and its follow-up chain, pauses for the think time, and repeats, so throughput follows from the target's speed). Users are capped by the account's max RPS. Null keeps the current model (`RPS` for new profiles).
+	LoadModel *ApiProfileRequestLoadModel  `json:"loadModel,omitempty"`
+	Loop      *bool                        `json:"loop,omitempty"`
+	Name      string                       `json:"name"`
+	Points    []TrafficProfilePointRequest `json:"points"`
 
 	// ReadinessUrl URL checked before a scheduled run fires; while it isn't ready the run is postponed (up to 15 minutes) or skipped. Null keeps the current value; `""` clears it.
 	ReadinessUrl *string `json:"readinessUrl,omitempty"`
@@ -432,6 +453,12 @@ type ApiProfileRequest struct {
 	Schedule       *ScheduleBlock `json:"schedule,omitempty"`
 	TargetUrl      string         `json:"targetUrl"`
 
+	// ThinkTimeMaxMs USERS mode: longest pause between a user's iterations, in ms (0-60000); each pause is picked uniformly between the two. Null keeps the current value.
+	ThinkTimeMaxMs *int32 `json:"thinkTimeMaxMs,omitempty"`
+
+	// ThinkTimeMinMs USERS mode: shortest pause between a user's iterations, in ms (0-60000). Null keeps the current value (0 for new profiles).
+	ThinkTimeMinMs *int32 `json:"thinkTimeMinMs,omitempty"`
+
 	// Thresholds Pass/fail criteria checked when a run ends, e.g. `[{"metric":"p95","op":"<","value":200}]`. Up to 20. A run that breaks any of them gets `thresholdStatus: FAIL` in its history, and `tm runs start --wait` exits 99. Null keeps the current thresholds; `[]` removes them.
 	Thresholds *[]RunThreshold `json:"thresholds,omitempty"`
 
@@ -441,6 +468,9 @@ type ApiProfileRequest struct {
 
 // ApiProfileRequestInterpolationMode How RPS is interpolated between curve points: `SPLINE` (smooth) or `LINEAR`. Null keeps the current mode (`SPLINE` for new profiles).
 type ApiProfileRequestInterpolationMode string
+
+// ApiProfileRequestLoadModel What the curve's y means: `RPS` (requests per second, sent regardless of response times) or `USERS` (concurrent users; each sends a request, waits for it and its follow-up chain, pauses for the think time, and repeats, so throughput follows from the target's speed). Users are capped by the account's max RPS. Null keeps the current model (`RPS` for new profiles).
+type ApiProfileRequestLoadModel string
 
 // ApiProfileResponse Full profile view: stored configuration + attached schedule (when present) + the current run status (`idle` / `running` / `paused`). Returned from create / get / update calls so the client never needs follow-up roundtrips to fetch related state.
 type ApiProfileResponse struct {
@@ -457,6 +487,7 @@ type ApiProfileResponse struct {
 	Id                       *int64                         `json:"id,omitempty"`
 	InitScript               *string                        `json:"initScript,omitempty"`
 	InterpolationMode        *string                        `json:"interpolationMode,omitempty"`
+	LoadModel                *string                        `json:"loadModel,omitempty"`
 	Loop                     *bool                          `json:"loop,omitempty"`
 	Name                     *string                        `json:"name,omitempty"`
 	Points                   *[]TrafficProfilePointResponse `json:"points,omitempty"`
@@ -468,6 +499,8 @@ type ApiProfileResponse struct {
 	Schedule                 *ScheduledRunResponse          `json:"schedule,omitempty"`
 	Status                   *string                        `json:"status,omitempty"`
 	TargetUrl                *string                        `json:"targetUrl,omitempty"`
+	ThinkTimeMaxMs           *int32                         `json:"thinkTimeMaxMs,omitempty"`
+	ThinkTimeMinMs           *int32                         `json:"thinkTimeMinMs,omitempty"`
 	Thresholds               *[]RunThreshold                `json:"thresholds,omitempty"`
 	VariablesSetIds          *[]int64                       `json:"variablesSetIds,omitempty"`
 }
@@ -483,6 +516,9 @@ type ApiRunStartRequest struct {
 
 // ApiRunStatusResponse Live state of the profile's current run. `IDLE` when nothing is running; a finished run reports `COMPLETED` with its final counters until the profile is started or stopped again. Final metrics and the verdict land in `/api/v1/history`.
 type ApiRunStatusResponse struct {
+	// ActiveUsers USERS-mode profiles: users currently looping. Null for RPS runs.
+	ActiveUsers *int32 `json:"activeUsers,omitempty"`
+
 	// CurrentRps Achieved RPS in the most recent bucket; null before the first bucket.
 	CurrentRps *float64 `json:"currentRps,omitempty"`
 
@@ -528,6 +564,9 @@ type ApiRunStatusResponse struct {
 	ScriptOk *int64                      `json:"scriptOk,omitempty"`
 	Status   *ApiRunStatusResponseStatus `json:"status,omitempty"`
 	Tags     *[]string                   `json:"tags,omitempty"`
+
+	// TargetUsers USERS-mode profiles: users the curve asks for right now, after the plan's cap. Null for RPS runs.
+	TargetUsers *int32 `json:"targetUsers,omitempty"`
 }
 
 // ApiRunStatusResponseStatus defines model for ApiRunStatusResponse.Status.

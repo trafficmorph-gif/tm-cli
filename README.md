@@ -179,7 +179,7 @@ failing.
 |---|---|---|
 | `p50` `p75` `p95` `p99` | ms | Response time percentiles, as shown on the run page* |
 | `errorRate` | % (0–100) | Requests with a non-2xx status or no response |
-| `avgRps` `peakRps` | requests/s | Requests sent, counted when dispatched whether or not a response came back. They drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate` |
+| `avgRps` `peakRps` | requests/s | Requests sent, counted when dispatched whether or not a response came back. They drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. On profiles with `loadModel: USERS` they are the throughput the users achieve, so they also drop when the target slows down |
 
 Operators are `<`, `<=`, `>`, `>=`; up to 20 thresholds per profile. A
 threshold whose metric has no data — a latency limit on a run where

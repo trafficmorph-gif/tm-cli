@@ -105,7 +105,7 @@ paths:
 
         Name uniqueness is NOT enforced server-side: PUT will happily produce a duplicate-named pair under the same user. Subsequent name-keyed operations (POST `/profiles` upsert) would then resolve to the most-recently-created duplicate, which is rarely what the caller wanted. Clients that care about uniqueness (e.g. the MCP server's `tm_update_profile`) should pre-flight a `GET /profiles` and reject renames that would collide.
 
-        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode` and `thresholds` keep their stored values when omitted; every other field is replaced from the body.
+        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs` and `thresholds` keep their stored values when omitted; every other field is replaced from the body.
       operationId: updateProfile
       parameters:
       - name: id
@@ -284,7 +284,7 @@ paths:
 
         If the request body includes a `schedule` block, a `ScheduledRun` is created or replaced in the same logical transaction.
 
-        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode` and `thresholds` keep their stored values when omitted (null); every other field is replaced from the body.
+        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs` and `thresholds` keep their stored values when omitted (null); every other field is replaced from the body.
       operationId: createProfile
       requestBody:
         content:
@@ -1052,7 +1052,7 @@ paths:
       description: |-
         Returns the profile as a `trafficmorph-profile-v1` document, the same file the web UI's Export button downloads. Feed it to `POST /profiles/import` to restore it or copy it to another account.
 
-        Fields: `_format`, `name`, `duration`, `loop`, `endpointUrl`, `httpMethod`, `requestPayload`, `requestHeaders`, `points`, `interpolationMode`, `thresholds`, `responseScript`, `callbackUrl`, `readinessUrl`, `autoAlertEnabled`, `autoAlertMinSeverity`, `autoAlertCooldownMinutes`, `autoAlertRecipients`, and `schedule` (`mode`, `timezone`, `notifyEmails`, `slots`) only when the profile has one.
+        Fields: `_format`, `name`, `duration`, `loop`, `endpointUrl`, `httpMethod`, `requestPayload`, `requestHeaders`, `points`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds`, `responseScript`, `callbackUrl`, `readinessUrl`, `autoAlertEnabled`, `autoAlertMinSeverity`, `autoAlertCooldownMinutes`, `autoAlertRecipients`, and `schedule` (`mode`, `timezone`, `notifyEmails`, `slots`) only when the profile has one.
 
         Not included: the profile id, `initScript`, `cleanupScript`, `variablesSetIds`, `region` and the callback secret. Use `GET /profiles/{id}` for the full profile.
       operationId: exportProfile
@@ -1574,6 +1574,33 @@ components:
           enum:
           - SPLINE
           - LINEAR
+        loadModel:
+          pattern: (?i)RPS|USERS
+          type: string
+          description: "What the curve's y means: `RPS` (requests per second, sent\
+            \ regardless of response times) or `USERS` (concurrent users; each sends\
+            \ a request, waits for it and its follow-up chain, pauses for the think\
+            \ time, and repeats, so throughput follows from the target's speed). Users\
+            \ are capped by the account's max RPS. Null keeps the current model (`RPS`\
+            \ for new profiles)."
+          enum:
+          - RPS
+          - USERS
+        thinkTimeMinMs:
+          maximum: 60000
+          minimum: 0
+          type: integer
+          description: "USERS mode: shortest pause between a user's iterations, in\
+            \ ms (0-60000). Null keeps the current value (0 for new profiles)."
+          format: int32
+        thinkTimeMaxMs:
+          maximum: 60000
+          minimum: 0
+          type: integer
+          description: "USERS mode: longest pause between a user's iterations, in\
+            \ ms (0-60000); each pause is picked uniformly between the two. Null keeps\
+            \ the current value."
+          format: int32
         thresholds:
           type: array
           description: "Pass/fail criteria checked when a run ends, e.g. `[{\"metric\"\
@@ -1730,6 +1757,14 @@ components:
           type: string
         interpolationMode:
           type: string
+        loadModel:
+          type: string
+        thinkTimeMinMs:
+          type: integer
+          format: int32
+        thinkTimeMaxMs:
+          type: integer
+          format: int32
         thresholds:
           type: array
           items:
@@ -2246,6 +2281,16 @@ components:
           type: array
           items:
             type: string
+        activeUsers:
+          type: integer
+          description: "USERS-mode profiles: users currently looping. Null for RPS\
+            \ runs."
+          format: int32
+        targetUsers:
+          type: integer
+          description: "USERS-mode profiles: users the curve asks for right now, after\
+            \ the plan's cap. Null for RPS runs."
+          format: int32
       description: Live state of the profile's current run. `IDLE` when nothing is
         running; a finished run reports `COMPLETED` with its final counters until
         the profile is started or stopped again. Final metrics and the verdict land
