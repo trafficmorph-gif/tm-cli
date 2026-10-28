@@ -206,6 +206,63 @@ func (e CreateVariablesSetRequestMode) Valid() bool {
 	}
 }
 
+// Defines values for MetricsExportConfigTemporality.
+const (
+	MetricsExportConfigTemporalityCUMULATIVE MetricsExportConfigTemporality = "CUMULATIVE"
+	MetricsExportConfigTemporalityDELTA      MetricsExportConfigTemporality = "DELTA"
+)
+
+// Valid indicates whether the value is a known member of the MetricsExportConfigTemporality enum.
+func (e MetricsExportConfigTemporality) Valid() bool {
+	switch e {
+	case MetricsExportConfigTemporalityCUMULATIVE:
+		return true
+	case MetricsExportConfigTemporalityDELTA:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MetricsExportConfigRequestTemporality.
+const (
+	MetricsExportConfigRequestTemporalityCUMULATIVE MetricsExportConfigRequestTemporality = "CUMULATIVE"
+	MetricsExportConfigRequestTemporalityDELTA      MetricsExportConfigRequestTemporality = "DELTA"
+)
+
+// Valid indicates whether the value is a known member of the MetricsExportConfigRequestTemporality enum.
+func (e MetricsExportConfigRequestTemporality) Valid() bool {
+	switch e {
+	case MetricsExportConfigRequestTemporalityCUMULATIVE:
+		return true
+	case MetricsExportConfigRequestTemporalityDELTA:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MetricsExportStatusState.
+const (
+	FAILING MetricsExportStatusState = "FAILING"
+	OK      MetricsExportStatusState = "OK"
+	PENDING MetricsExportStatusState = "PENDING"
+)
+
+// Valid indicates whether the value is a known member of the MetricsExportStatusState enum.
+func (e MetricsExportStatusState) Valid() bool {
+	switch e {
+	case FAILING:
+		return true
+	case OK:
+		return true
+	case PENDING:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunThresholdMetric.
 const (
 	AvgRps    RunThresholdMetric = "avgRps"
@@ -291,6 +348,9 @@ type AccountFeatures struct {
 
 	// LifecycleScripts Profiles may carry init and cleanup scripts. When false, saving or starting a profile with either script returns 400. Response scripts are available on every plan.
 	LifecycleScripts *bool `json:"lifecycleScripts,omitempty"`
+
+	// MetricsExport Live run metrics can be pushed to an OTLP endpoint (`/api/v1/account/metrics-export`). When false, saving export settings returns 400.
+	MetricsExport *bool `json:"metricsExport,omitempty"`
 
 	// RemoteRegions Runs may be dispatched from regions other than `local` (`GET /api/v1/regions` lists them). When false, a non-local `region` is rejected with 400.
 	RemoteRegions *bool `json:"remoteRegions,omitempty"`
@@ -767,6 +827,81 @@ type LatencyComparison struct {
 	TStat            *float64  `json:"tStat,omitempty"`
 }
 
+// MetricsExportConfig The account's metrics export settings. Header values are never returned, only their names.
+type MetricsExportConfig struct {
+	// Allowed Whether the account's plan includes metrics export (Team, Business, or any self-hosted install). Saved settings are kept but unused while false.
+	Allowed *bool `json:"allowed,omitempty"`
+
+	// Configured False until settings have been saved; the other settings fields are then null.
+	Configured *bool `json:"configured,omitempty"`
+
+	// Enabled Whether runs export. Send test works either way.
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Endpoint OTLP/HTTP metrics endpoint, including its path (usually ending in `/v1/metrics`).
+	Endpoint *string `json:"endpoint,omitempty"`
+
+	// HeaderNames Names of the headers sent with each export.
+	HeaderNames *[]string `json:"headerNames,omitempty"`
+
+	// IntervalSeconds Seconds between exports while a run is live (5-60).
+	IntervalSeconds *int32 `json:"intervalSeconds,omitempty"`
+
+	// Status Outcome of recent metrics exports.
+	Status *MetricsExportStatus `json:"status,omitempty"`
+
+	// Temporality `CUMULATIVE` (running totals; required by Prometheus) or `DELTA`.
+	Temporality *MetricsExportConfigTemporality `json:"temporality,omitempty"`
+}
+
+// MetricsExportConfigTemporality `CUMULATIVE` (running totals; required by Prometheus) or `DELTA`.
+type MetricsExportConfigTemporality string
+
+// MetricsExportConfigRequest Creates or updates the metrics export settings. Omitted or null fields keep their saved value.
+type MetricsExportConfigRequest struct {
+	// Enabled Defaults to true.
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Endpoint OTLP/HTTP metrics endpoint, including its path. Required on first save. No credentials, query string or fragment: put API keys in `headers`. Must be https on the hosted service.
+	Endpoint *string `json:"endpoint,omitempty"`
+
+	// Headers Headers sent with each export, e.g. the backend's `Authorization`. Replaces all saved headers; `{}` removes them; omit to keep them. At most 10. Values are stored encrypted and never returned.
+	Headers *map[string]string `json:"headers,omitempty"`
+
+	// IntervalSeconds Seconds between exports while a run is live, 5-60. Defaults to 10.
+	IntervalSeconds *int32 `json:"intervalSeconds,omitempty"`
+
+	// Temporality Defaults to `CUMULATIVE`.
+	Temporality *MetricsExportConfigRequestTemporality `json:"temporality,omitempty"`
+}
+
+// MetricsExportConfigRequestTemporality Defaults to `CUMULATIVE`.
+type MetricsExportConfigRequestTemporality string
+
+// MetricsExportStatus Outcome of recent metrics exports.
+type MetricsExportStatus struct {
+	// Detail Why the last export failed: `HTTP <status>`, `timeout`, `connection failed`, `TLS error`, `address not allowed`, `DNS lookup failed` or `export failed`. Null unless `FAILING`. Response bodies from the endpoint are never included.
+	Detail *string `json:"detail,omitempty"`
+
+	// LastSuccessAt When an export last succeeded; null if none has.
+	LastSuccessAt *time.Time `json:"lastSuccessAt,omitempty"`
+
+	// State `PENDING` until the first export completes, then `OK` or `FAILING`.
+	State *MetricsExportStatusState `json:"state,omitempty"`
+}
+
+// MetricsExportStatusState `PENDING` until the first export completes, then `OK` or `FAILING`.
+type MetricsExportStatusState string
+
+// MetricsExportTestResult Outcome of sending one test data point.
+type MetricsExportTestResult struct {
+	// Error Failure category when `success` is false (same values as `MetricsExportStatus.detail`); null on success.
+	Error *string `json:"error,omitempty"`
+
+	// Success True when the endpoint accepted the data point.
+	Success *bool `json:"success,omitempty"`
+}
+
 // RenameVariablesSetRequest defines model for RenameVariablesSetRequest.
 type RenameVariablesSetRequest struct {
 	Name string `json:"name"`
@@ -1032,6 +1167,9 @@ type CompareRunsParams struct {
 // ImportProfileJSONBody defines parameters for ImportProfile.
 type ImportProfileJSONBody map[string]interface{}
 
+// SaveMetricsExportJSONRequestBody defines body for SaveMetricsExport for application/json ContentType.
+type SaveMetricsExportJSONRequestBody = MetricsExportConfigRequest
+
 // AnalyseMultipartRequestBody defines body for Analyse for multipart/form-data ContentType.
 type AnalyseMultipartRequestBody AnalyseMultipartBody
 
@@ -1146,6 +1284,20 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 type ClientInterface interface {
 	// GetAccount request
 	GetAccount(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteMetricsExport request
+	DeleteMetricsExport(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetMetricsExport request
+	GetMetricsExport(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SaveMetricsExportWithBody request with any body
+	SaveMetricsExportWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SaveMetricsExport(ctx context.Context, body SaveMetricsExportJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// TestMetricsExport request
+	TestMetricsExport(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListCaptureSources request
 	ListCaptureSources(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1286,6 +1438,66 @@ type ClientInterface interface {
 
 func (c *Client) GetAccount(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAccountRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteMetricsExport(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteMetricsExportRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetMetricsExport(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMetricsExportRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SaveMetricsExportWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSaveMetricsExportRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SaveMetricsExport(ctx context.Context, body SaveMetricsExportJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSaveMetricsExportRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) TestMetricsExport(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestMetricsExportRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -1904,6 +2116,127 @@ func NewGetAccountRequest(server string) (*http.Request, error) {
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteMetricsExportRequest generates requests for DeleteMetricsExport
+func NewDeleteMetricsExportRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/account/metrics-export")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetMetricsExportRequest generates requests for GetMetricsExport
+func NewGetMetricsExportRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/account/metrics-export")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSaveMetricsExportRequest calls the generic SaveMetricsExport builder with application/json body
+func NewSaveMetricsExportRequest(server string, body SaveMetricsExportJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSaveMetricsExportRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSaveMetricsExportRequestWithBody generates requests for SaveMetricsExport with any type of body
+func NewSaveMetricsExportRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/account/metrics-export")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewTestMetricsExportRequest generates requests for TestMetricsExport
+func NewTestMetricsExportRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/account/metrics-export/test")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -3488,6 +3821,20 @@ type ClientWithResponsesInterface interface {
 	// GetAccountWithResponse request
 	GetAccountWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAccountResponse, error)
 
+	// DeleteMetricsExportWithResponse request
+	DeleteMetricsExportWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*DeleteMetricsExportResponse, error)
+
+	// GetMetricsExportWithResponse request
+	GetMetricsExportWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMetricsExportResponse, error)
+
+	// SaveMetricsExportWithBodyWithResponse request with any body
+	SaveMetricsExportWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SaveMetricsExportResponse, error)
+
+	SaveMetricsExportWithResponse(ctx context.Context, body SaveMetricsExportJSONRequestBody, reqEditors ...RequestEditorFn) (*SaveMetricsExportResponse, error)
+
+	// TestMetricsExportWithResponse request
+	TestMetricsExportWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*TestMetricsExportResponse, error)
+
 	// ListCaptureSourcesWithResponse request
 	ListCaptureSourcesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListCaptureSourcesResponse, error)
 
@@ -3648,6 +3995,122 @@ func (r GetAccountResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetAccountResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteMetricsExportResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteMetricsExportResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteMetricsExportResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteMetricsExportResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetMetricsExportResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r GetMetricsExportResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetMetricsExportResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetMetricsExportResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SaveMetricsExportResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r SaveMetricsExportResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SaveMetricsExportResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SaveMetricsExportResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type TestMetricsExportResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r TestMetricsExportResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r TestMetricsExportResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r TestMetricsExportResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -4766,6 +5229,50 @@ func (c *ClientWithResponses) GetAccountWithResponse(ctx context.Context, reqEdi
 	return ParseGetAccountResponse(rsp)
 }
 
+// DeleteMetricsExportWithResponse request returning *DeleteMetricsExportResponse
+func (c *ClientWithResponses) DeleteMetricsExportWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*DeleteMetricsExportResponse, error) {
+	rsp, err := c.DeleteMetricsExport(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteMetricsExportResponse(rsp)
+}
+
+// GetMetricsExportWithResponse request returning *GetMetricsExportResponse
+func (c *ClientWithResponses) GetMetricsExportWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMetricsExportResponse, error) {
+	rsp, err := c.GetMetricsExport(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetMetricsExportResponse(rsp)
+}
+
+// SaveMetricsExportWithBodyWithResponse request with arbitrary body returning *SaveMetricsExportResponse
+func (c *ClientWithResponses) SaveMetricsExportWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SaveMetricsExportResponse, error) {
+	rsp, err := c.SaveMetricsExportWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSaveMetricsExportResponse(rsp)
+}
+
+func (c *ClientWithResponses) SaveMetricsExportWithResponse(ctx context.Context, body SaveMetricsExportJSONRequestBody, reqEditors ...RequestEditorFn) (*SaveMetricsExportResponse, error) {
+	rsp, err := c.SaveMetricsExport(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSaveMetricsExportResponse(rsp)
+}
+
+// TestMetricsExportWithResponse request returning *TestMetricsExportResponse
+func (c *ClientWithResponses) TestMetricsExportWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*TestMetricsExportResponse, error) {
+	rsp, err := c.TestMetricsExport(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTestMetricsExportResponse(rsp)
+}
+
 // ListCaptureSourcesWithResponse request returning *ListCaptureSourcesResponse
 func (c *ClientWithResponses) ListCaptureSourcesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListCaptureSourcesResponse, error) {
 	rsp, err := c.ListCaptureSources(ctx, reqEditors...)
@@ -5205,6 +5712,70 @@ func ParseGetAccountResponse(rsp *http.Response) (*GetAccountResponse, error) {
 	}
 
 	response := &GetAccountResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseDeleteMetricsExportResponse parses an HTTP response from a DeleteMetricsExportWithResponse call
+func ParseDeleteMetricsExportResponse(rsp *http.Response) (*DeleteMetricsExportResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteMetricsExportResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseGetMetricsExportResponse parses an HTTP response from a GetMetricsExportWithResponse call
+func ParseGetMetricsExportResponse(rsp *http.Response) (*GetMetricsExportResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetMetricsExportResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseSaveMetricsExportResponse parses an HTTP response from a SaveMetricsExportWithResponse call
+func ParseSaveMetricsExportResponse(rsp *http.Response) (*SaveMetricsExportResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SaveMetricsExportResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseTestMetricsExportResponse parses an HTTP response from a TestMetricsExportWithResponse call
+func ParseTestMetricsExportResponse(rsp *http.Response) (*TestMetricsExportResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &TestMetricsExportResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}

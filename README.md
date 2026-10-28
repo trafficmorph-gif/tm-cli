@@ -90,7 +90,8 @@ tm v0.4.0 (spec v1)
 ## Authentication
 
 Commands that talk to the server — `tm profiles list|get`,
-`tm runs start|stop|pause|resume`, `tm history get` — require both
+`tm runs start|stop|pause|resume`, `tm history get`,
+`tm metrics-export show|set|test|delete` — require both
 an API key and a base URL. Offline / local commands (`tm version`,
 `tm help …`, `tm completion …`, any `--help` flow, plus the bare
 parent groups like `tm profiles`) work without configuration, so
@@ -241,6 +242,65 @@ tm runs pause 42                      # idempotent
 tm runs resume 42                     # 400 if no paused run to resume
 ```
 
+### Metrics export
+
+Push live run metrics to your own observability backend over
+OTLP/HTTP — Prometheus 3.x with its OTLP receiver, an OpenTelemetry
+Collector, or any vendor that accepts OTLP. One endpoint per account;
+while export is enabled, every run pushes its metrics every interval,
+plus a final export when the run ends. Available on the Team and
+Business plans and on self-hosted installs.
+
+```bash
+# First save: the endpoint, plus an Authorization header whose value is
+# read from $OTLP_AUTH (e.g. "Bearer <your-token>" from your CI secret store)
+tm metrics-export set --endpoint https://otlp.example.com/v1/metrics \
+    --header-env Authorization=OTLP_AUTH
+
+tm metrics-export test                # send one test data point; exits 1 if it fails
+tm metrics-export show                # settings (header names only) and last export status
+tm metrics-export set --disable       # stop exporting, keep the settings
+tm metrics-export delete              # remove endpoint and headers
+```
+
+```
+$ tm metrics-export show
+Endpoint:      https://otlp.example.com/v1/metrics
+Headers:       Authorization
+Interval:      10s
+Temporality:   CUMULATIVE
+Enabled:       yes
+Allowed:       yes
+Status:        OK
+Last success:  2026-10-28T09:41:10Z
+```
+
+`set` only changes the flags you pass; everything else keeps its saved
+value (`--endpoint` is required the first time):
+
+| Flag | Meaning |
+|------|---------|
+| `--endpoint URL` | OTLP/HTTP metrics endpoint, including its path (usually `/v1/metrics`). Must be https on the hosted service. |
+| `--interval N` | Seconds between exports while a run is live, 5-60 (default 10). |
+| `--temporality cumulative\|delta` | `cumulative` (running totals; required by Prometheus) is the default. |
+| `--enable` / `--disable` | Turn export on or off without losing the settings. |
+| `--header-file PATH` | Headers from a file, one `Name: value` per line; blank lines and lines starting with `#` are ignored. `-` reads standard input. |
+| `--header-env Name=VAR` | Header `Name` takes the value of environment variable `VAR` (its name, not `$VAR`). Repeatable; combines with `--header-file`. |
+| `--clear-headers` | Remove all saved headers. |
+
+Header values — usually your backend's API key — are never accepted
+as command-line arguments, so they stay out of shell history and
+process listings. They are write-only: no command or API call returns
+them, and CLI errors name the header and line number, never the value.
+Passing `--header-file` or `--header-env` replaces **all** saved headers
+with the ones given; a header file with no headers is rejected (use
+`--clear-headers` for that), and without any header flag the saved
+headers are kept.
+
+`tm metrics-export test` can take up to ~25 seconds against a slow
+endpoint, so it waits 40 s unless you pass `--timeout`. The server
+refuses a second test within 5 seconds.
+
 ## Configuration
 
 | Source | Precedence |
@@ -252,7 +312,7 @@ tm runs resume 42                     # 400 if no paused run to resume
 |------|---------|---------|-------|
 | `--api-key` | `TM_API_KEY` | _(required)_ | Full `tm_…` value. Rejected at startup if it contains control bytes (CR/LF/NUL/DEL). |
 | `--base-url` | `TM_BASE_URL` | _(required)_ | URL of your TrafficMorph install. Rejected at startup if it's missing the scheme, wrong scheme, has a query string, or has a fragment. Path-prefixed deployments behind reverse proxies keep their prefix during URL resolution. |
-| `--timeout` | — | `30s` | Per-HTTP-call timeout. |
+| `--timeout` | — | `30s` | Per-HTTP-call timeout (`tm metrics-export test` waits 40s unless this is given). |
 | `--json` | — | `false` | Emit machine-readable JSON. |
 
 ## License

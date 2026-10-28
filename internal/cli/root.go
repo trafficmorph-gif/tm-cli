@@ -9,6 +9,7 @@
 //	profiles.go    — `tm profiles list|get`
 //	runs.go        — `tm runs start [--wait]|stop|pause|resume`
 //	history.go     — `tm history get`
+//	metrics_export.go — `tm metrics-export show|set|test|delete`
 //	output.go      — JSON / table output helpers
 package cli
 
@@ -99,6 +100,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newProfilesCmd())
 	root.AddCommand(newRunsCmd())
 	root.AddCommand(newHistoryCmd())
+	root.AddCommand(newMetricsExportCmd())
 	return root
 }
 

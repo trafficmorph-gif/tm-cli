@@ -35,9 +35,11 @@ func TestOfflineCommandsWorkWithoutApiKey(t *testing.T) {
 		{"completion", "powershell"},
 		{"help"},
 		{"--help"},
-		{"profiles", "--help"},      // parent group: no leaf invoked
-		{"runs", "--help"},          // parent group: no leaf invoked
-		{"history", "--help"},       // parent group: no leaf invoked
+		{"profiles", "--help"},       // parent group: no leaf invoked
+		{"runs", "--help"},           // parent group: no leaf invoked
+		{"history", "--help"},        // parent group: no leaf invoked
+		{"metrics-export", "--help"}, // parent group: no leaf invoked
+		{"metrics-export", "set", "--help"},
 		{"runs", "start", "--help"}, // leaf needs auth but --help should print without checking
 	}
 	for _, args := range cases {
@@ -75,6 +77,10 @@ func TestApiCommandStillRequiresApiKey(t *testing.T) {
 		{"runs", "start", "1"},
 		{"runs", "stop", "1"},
 		{"history", "get", "1"},
+		{"metrics-export", "show"},
+		{"metrics-export", "set", "--disable"},
+		{"metrics-export", "test"},
+		{"metrics-export", "delete"},
 	}
 	for _, args := range cases {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {

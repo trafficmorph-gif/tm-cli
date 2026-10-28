@@ -53,6 +53,11 @@ tags:
     \ see the Capture sources tag)."
 - name: Runs
   description: "Start, stop, pause, and resume traffic runs for a saved profile."
+- name: Metrics export
+  description: |-
+    Push live run metrics to your own observability backend over OTLP/HTTP (OpenTelemetry): Prometheus 3.x with its OTLP receiver, an OpenTelemetry Collector, or any vendor that accepts OTLP. One destination per account; while it's enabled, every run exports request counts by status, a latency histogram, the target rate or users, and saturation flags every `intervalSeconds`, plus a final export when the run ends.
+
+    Available on the Team and Business plans and on self-hosted installs. Header values (usually the backend's API key) are stored encrypted and never returned.
 - name: Capture sources
   description: |-
     Read-only access to the remote capture sources (SFTP servers, S3 buckets) configured in the web UI: list them, list the capture files on one, then analyse or import a file with `POST /api/v1/captures/analyse-remote` and `/import-remote`.
@@ -204,6 +209,64 @@ paths:
                 type: object
                 additionalProperties:
                   type: object
+  /api/v1/account/metrics-export:
+    get:
+      tags:
+      - Metrics export
+      summary: Get the metrics export settings
+      description: "Returns the saved settings with header names only, whether the\
+        \ plan allows export, and the latest export outcome since the server started.\
+        \ When nothing is saved, `configured` is false and the settings fields are\
+        \ null."
+      operationId: getMetricsExport
+      responses:
+        "200":
+          description: "Settings, possibly unconfigured."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/MetricsExportConfig"
+    put:
+      tags:
+      - Metrics export
+      summary: Create or update the metrics export settings
+      description: "Omitted or null fields keep their saved value; `endpoint` is required\
+        \ the first time. `headers` replaces every saved header (`{}` removes them).\
+        \ Runs already in progress keep the settings they started with."
+      operationId: saveMetricsExport
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MetricsExportConfigRequest"
+        required: true
+      responses:
+        "400":
+          description: "Invalid settings (`{\"error\":\"...\"}`), e.g. a non-https\
+            \ or private endpoint, a reserved header, or an interval outside 5-60\
+            \ seconds; or the plan doesn't include metrics export."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/MetricsExportConfig"
+        "200":
+          description: "Saved settings, header names only."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/MetricsExportConfig"
+    delete:
+      tags:
+      - Metrics export
+      summary: Delete the metrics export settings
+      description: Removes the endpoint and headers. Runs already in progress finish
+        their export.
+      operationId: deleteMetricsExport
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          description: Nothing was configured.
   /api/v1/variables-sets:
     get:
       tags:
@@ -853,6 +916,34 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/CaptureAnalysisResponse"
+  /api/v1/account/metrics-export/test:
+    post:
+      tags:
+      - Metrics export
+      summary: Send a test data point
+      description: "Sends one `trafficmorph.export.test` gauge with the saved settings,\
+        \ enabled or not, and reports what the endpoint said. Takes up to ~25 seconds\
+        \ against a slow endpoint. A failed test is still a 200 with `success: false`."
+      operationId: testMetricsExport
+      responses:
+        "400":
+          description: "Nothing configured, or the plan doesn't include metrics export."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/MetricsExportTestResult"
+        "200":
+          description: Test outcome.
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/MetricsExportTestResult"
+        "429":
+          description: Tested less than 5 seconds ago.
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/MetricsExportTestResult"
   /api/v1/variables-sets/{id}:
     get:
       tags:
@@ -1837,6 +1928,101 @@ components:
             \ rather than read as `[]`."
           items:
             $ref: "#/components/schemas/RunThreshold"
+    MetricsExportConfigRequest:
+      type: object
+      properties:
+        endpoint:
+          type: string
+          description: "OTLP/HTTP metrics endpoint, including its path. Required on\
+            \ first save. No credentials, query string or fragment: put API keys in\
+            \ `headers`. Must be https on the hosted service."
+          example: https://otlp.example.com/v1/metrics
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+            description: "Headers sent with each export, e.g. the backend's `Authorization`.\
+              \ Replaces all saved headers; `{}` removes them; omit to keep them.\
+              \ At most 10. Values are stored encrypted and never returned."
+          description: "Headers sent with each export, e.g. the backend's `Authorization`.\
+            \ Replaces all saved headers; `{}` removes them; omit to keep them. At\
+            \ most 10. Values are stored encrypted and never returned."
+        intervalSeconds:
+          type: integer
+          description: "Seconds between exports while a run is live, 5-60. Defaults\
+            \ to 10."
+          format: int32
+        temporality:
+          type: string
+          description: Defaults to `CUMULATIVE`.
+          enum:
+          - CUMULATIVE
+          - DELTA
+        enabled:
+          type: boolean
+          description: Defaults to true.
+      description: Creates or updates the metrics export settings. Omitted or null
+        fields keep their saved value.
+    MetricsExportConfig:
+      type: object
+      properties:
+        configured:
+          type: boolean
+          description: False until settings have been saved; the other settings fields
+            are then null.
+        allowed:
+          type: boolean
+          description: "Whether the account's plan includes metrics export (Team,\
+            \ Business, or any self-hosted install). Saved settings are kept but unused\
+            \ while false."
+        endpoint:
+          type: string
+          description: "OTLP/HTTP metrics endpoint, including its path (usually ending\
+            \ in `/v1/metrics`)."
+        headerNames:
+          type: array
+          description: Names of the headers sent with each export.
+          items:
+            type: string
+            description: Names of the headers sent with each export.
+        intervalSeconds:
+          type: integer
+          description: Seconds between exports while a run is live (5-60).
+          format: int32
+        temporality:
+          type: string
+          description: '`CUMULATIVE` (running totals; required by Prometheus) or `DELTA`.'
+          enum:
+          - CUMULATIVE
+          - DELTA
+        enabled:
+          type: boolean
+          description: Whether runs export. Send test works either way.
+        status:
+          $ref: "#/components/schemas/MetricsExportStatus"
+      description: "The account's metrics export settings. Header values are never\
+        \ returned, only their names."
+    MetricsExportStatus:
+      type: object
+      properties:
+        state:
+          type: string
+          description: "`PENDING` until the first export completes, then `OK` or `FAILING`."
+          enum:
+          - PENDING
+          - OK
+          - FAILING
+        detail:
+          type: string
+          description: "Why the last export failed: `HTTP <status>`, `timeout`, `connection\
+            \ failed`, `TLS error`, `address not allowed`, `DNS lookup failed` or\
+            \ `export failed`. Null unless `FAILING`. Response bodies from the endpoint\
+            \ are never included."
+        lastSuccessAt:
+          type: string
+          description: When an export last succeeded; null if none has.
+          format: date-time
+      description: Outcome of recent metrics exports.
     CreateVariablesSetRequest:
       required:
       - csvContent
@@ -2152,6 +2338,17 @@ components:
           description: File `path` as returned by the source's file listing (SFTP
             path or S3 key). Must lie inside the source's `rootPath`.
           example: captures/2026-09-01.jsonl
+    MetricsExportTestResult:
+      type: object
+      properties:
+        success:
+          type: boolean
+          description: True when the endpoint accepted the data point.
+        error:
+          type: string
+          description: Failure category when `success` is false (same values as `MetricsExportStatus.detail`);
+            null on success.
+      description: Outcome of sending one test data point.
     RenameVariablesSetRequest:
       required:
       - name
@@ -2598,6 +2795,10 @@ components:
           type: boolean
           description: Runs may only target domains verified via `/api/v1/domains`.
             False only for administrator accounts.
+        metricsExport:
+          type: boolean
+          description: "Live run metrics can be pushed to an OTLP endpoint (`/api/v1/account/metrics-export`).\
+            \ When false, saving export settings returns 400."
       description: Plan-gated capabilities available to this account.
     AccountLimits:
       type: object
