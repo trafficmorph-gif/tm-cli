@@ -12,10 +12,11 @@ import (
 func newProfilesCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "profiles",
-		Short: "List and inspect traffic profiles",
+		Short: "List and inspect traffic profiles, and manage their checks",
 	}
 	cmd.AddCommand(newProfilesListCmd())
 	cmd.AddCommand(newProfilesGetCmd())
+	cmd.AddCommand(newProfilesChecksCmd())
 	return cmd
 }
 

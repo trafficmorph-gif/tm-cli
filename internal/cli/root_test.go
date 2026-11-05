@@ -35,7 +35,9 @@ func TestOfflineCommandsWorkWithoutApiKey(t *testing.T) {
 		{"completion", "powershell"},
 		{"help"},
 		{"--help"},
-		{"profiles", "--help"},       // parent group: no leaf invoked
+		{"profiles", "--help"}, // parent group: no leaf invoked
+		{"profiles", "checks"}, // nested parent group: prints its child list
+		{"profiles", "checks", "set", "--help"},
 		{"runs", "--help"},           // parent group: no leaf invoked
 		{"history", "--help"},        // parent group: no leaf invoked
 		{"metrics-export", "--help"}, // parent group: no leaf invoked
@@ -74,6 +76,8 @@ func TestApiCommandStillRequiresApiKey(t *testing.T) {
 
 	cases := [][]string{
 		{"profiles", "list"},
+		{"profiles", "checks", "show", "1"},
+		{"profiles", "checks", "set", "1", "--file", "checks.json"},
 		{"runs", "start", "1"},
 		{"runs", "stop", "1"},
 		{"history", "get", "1"},

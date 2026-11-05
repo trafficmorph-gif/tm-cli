@@ -122,24 +122,42 @@ func (e ApiProfileRequestLoadModel) Valid() bool {
 	}
 }
 
+// Defines values for ApiRunStatusResponseEndReason.
+const (
+	ApiRunStatusResponseEndReasonABORTED   ApiRunStatusResponseEndReason = "ABORTED"
+	ApiRunStatusResponseEndReasonCOMPLETED ApiRunStatusResponseEndReason = "COMPLETED"
+)
+
+// Valid indicates whether the value is a known member of the ApiRunStatusResponseEndReason enum.
+func (e ApiRunStatusResponseEndReason) Valid() bool {
+	switch e {
+	case ApiRunStatusResponseEndReasonABORTED:
+		return true
+	case ApiRunStatusResponseEndReasonCOMPLETED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApiRunStatusResponseStatus.
 const (
-	COMPLETED ApiRunStatusResponseStatus = "COMPLETED"
-	IDLE      ApiRunStatusResponseStatus = "IDLE"
-	PAUSED    ApiRunStatusResponseStatus = "PAUSED"
-	RUNNING   ApiRunStatusResponseStatus = "RUNNING"
+	ApiRunStatusResponseStatusCOMPLETED ApiRunStatusResponseStatus = "COMPLETED"
+	ApiRunStatusResponseStatusIDLE      ApiRunStatusResponseStatus = "IDLE"
+	ApiRunStatusResponseStatusPAUSED    ApiRunStatusResponseStatus = "PAUSED"
+	ApiRunStatusResponseStatusRUNNING   ApiRunStatusResponseStatus = "RUNNING"
 )
 
 // Valid indicates whether the value is a known member of the ApiRunStatusResponseStatus enum.
 func (e ApiRunStatusResponseStatus) Valid() bool {
 	switch e {
-	case COMPLETED:
+	case ApiRunStatusResponseStatusCOMPLETED:
 		return true
-	case IDLE:
+	case ApiRunStatusResponseStatusIDLE:
 		return true
-	case PAUSED:
+	case ApiRunStatusResponseStatusPAUSED:
 		return true
-	case RUNNING:
+	case ApiRunStatusResponseStatusRUNNING:
 		return true
 	default:
 		return false
@@ -179,6 +197,36 @@ func (e ChangeVariablesSetModeRequestMode) Valid() bool {
 	case ChangeVariablesSetModeRequestModeROW:
 		return true
 	case ChangeVariablesSetModeRequestModeSEQUENTIAL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CheckRuleType.
+const (
+	BodyContains    CheckRuleType = "bodyContains"
+	BodyNotContains CheckRuleType = "bodyNotContains"
+	Header          CheckRuleType = "header"
+	Json            CheckRuleType = "json"
+	Latency         CheckRuleType = "latency"
+	Status          CheckRuleType = "status"
+)
+
+// Valid indicates whether the value is a known member of the CheckRuleType enum.
+func (e CheckRuleType) Valid() bool {
+	switch e {
+	case BodyContains:
+		return true
+	case BodyNotContains:
+		return true
+	case Header:
+		return true
+	case Json:
+		return true
+	case Latency:
+		return true
+	case Status:
 		return true
 	default:
 		return false
@@ -266,6 +314,7 @@ func (e MetricsExportStatusState) Valid() bool {
 // Defines values for RunThresholdMetric.
 const (
 	AvgRps    RunThresholdMetric = "avgRps"
+	Checks    RunThresholdMetric = "checks"
 	ErrorRate RunThresholdMetric = "errorRate"
 	P50       RunThresholdMetric = "p50"
 	P75       RunThresholdMetric = "p75"
@@ -278,6 +327,8 @@ const (
 func (e RunThresholdMetric) Valid() bool {
 	switch e {
 	case AvgRps:
+		return true
+	case Checks:
 		return true
 	case ErrorRate:
 		return true
@@ -488,10 +539,13 @@ type ApiProfileRequest struct {
 	AutoAlertMinSeverity     *string   `json:"autoAlertMinSeverity,omitempty"`
 	AutoAlertRecipients      *[]string `json:"autoAlertRecipients,omitempty"`
 	CallbackUrl              *string   `json:"callbackUrl,omitempty"`
-	CleanupScript            *string   `json:"cleanupScript,omitempty"`
-	Duration                 int32     `json:"duration"`
-	HttpMethod               *string   `json:"httpMethod,omitempty"`
-	InitScript               *string   `json:"initScript,omitempty"`
+
+	// Checks Response checks: assertions counted pass/fail on every response of a step (see `CheckRule`). Up to 20. Runs report pass rates live and in history, and a `checks` threshold gates on them. Null keeps the current checks; `[]` removes them.
+	Checks        *[]CheckRule `json:"checks,omitempty"`
+	CleanupScript *string      `json:"cleanupScript,omitempty"`
+	Duration      int32        `json:"duration"`
+	HttpMethod    *string      `json:"httpMethod,omitempty"`
+	InitScript    *string      `json:"initScript,omitempty"`
 
 	// InterpolationMode How RPS is interpolated between curve points: `SPLINE` (smooth) or `LINEAR`. Null keeps the current mode (`SPLINE` for new profiles).
 	InterpolationMode *ApiProfileRequestInterpolationMode `json:"interpolationMode,omitempty"`
@@ -540,6 +594,7 @@ type ApiProfileResponse struct {
 	AutoAlertRecipients      *[]string                      `json:"autoAlertRecipients,omitempty"`
 	CallbackSecret           *string                        `json:"callbackSecret,omitempty"`
 	CallbackUrl              *string                        `json:"callbackUrl,omitempty"`
+	Checks                   *[]CheckRule                   `json:"checks,omitempty"`
 	CleanupScript            *string                        `json:"cleanupScript,omitempty"`
 	CreatedAt                *time.Time                     `json:"createdAt,omitempty"`
 	Duration                 *int32                         `json:"duration,omitempty"`
@@ -576,8 +631,14 @@ type ApiRunStartRequest struct {
 
 // ApiRunStatusResponse Live state of the profile's current run. `IDLE` when nothing is running; a finished run reports `COMPLETED` with its final counters until the profile is started or stopped again. Final metrics and the verdict land in `/api/v1/history`.
 type ApiRunStatusResponse struct {
+	// AbortReason Why an aborted run stopped, e.g. `p95 was 812.4 ms (limit < 500 ms)`.
+	AbortReason *string `json:"abortReason,omitempty"`
+
 	// ActiveUsers USERS-mode profiles: users currently looping. Null for RPS runs.
 	ActiveUsers *int32 `json:"activeUsers,omitempty"`
+
+	// Checks Pass/fail counts so far for each of the profile's checks; empty when it has none.
+	Checks *[]CheckResult `json:"checks,omitempty"`
 
 	// CurrentRps Achieved RPS in the most recent bucket; null before the first bucket.
 	CurrentRps *float64 `json:"currentRps,omitempty"`
@@ -588,6 +649,9 @@ type ApiRunStatusResponse struct {
 
 	// ElapsedSeconds Seconds of the RPS curve played so far (paused time excluded).
 	ElapsedSeconds *float64 `json:"elapsedSeconds,omitempty"`
+
+	// EndReason Once the run has ended: `COMPLETED`, or `ABORTED` when an `abortOnFail` threshold stopped it. Null while it runs.
+	EndReason *ApiRunStatusResponseEndReason `json:"endReason,omitempty"`
 
 	// FlakyDispatch A sustained share of dispatch batches are failing (agent or network).
 	FlakyDispatch *bool `json:"flakyDispatch,omitempty"`
@@ -628,6 +692,9 @@ type ApiRunStatusResponse struct {
 	// TargetUsers USERS-mode profiles: users the curve asks for right now, after the plan's cap. Null for RPS runs.
 	TargetUsers *int32 `json:"targetUsers,omitempty"`
 }
+
+// ApiRunStatusResponseEndReason Once the run has ended: `COMPLETED`, or `ABORTED` when an `abortOnFail` threshold stopped it. Null while it runs.
+type ApiRunStatusResponseEndReason string
 
 // ApiRunStatusResponseStatus defines model for ApiRunStatusResponse.Status.
 type ApiRunStatusResponseStatus string
@@ -733,6 +800,52 @@ type ChangeVariablesSetModeRequest struct {
 
 // ChangeVariablesSetModeRequestMode defines model for ChangeVariablesSetModeRequest.Mode.
 type ChangeVariablesSetModeRequestMode string
+
+// CheckResult Pass/fail counts of one check over a run.
+type CheckResult struct {
+	Fail *int64  `json:"fail,omitempty"`
+	Name *string `json:"name,omitempty"`
+	Pass *int64  `json:"pass,omitempty"`
+
+	// Step `primary` or the follow-up step name.
+	Step *string `json:"step,omitempty"`
+}
+
+// CheckRule An assertion on every response of a step, counted as passed or failed. A response that never came back fails every check on its step; a request that was never sent (shed, unverified domain, chain limit) is not counted.
+type CheckRule struct {
+	// Contains `header`: text the value must contain.
+	Contains *string `json:"contains,omitempty"`
+
+	// Equals `json`, `header`: the exact expected value. For `json`, compared with the value's text (`true`, `42`, `shipped`).
+	Equals *string `json:"equals,omitempty"`
+
+	// Header `header`: the header name, case-insensitive.
+	Header *string `json:"header,omitempty"`
+
+	// MaxMs `latency`: the limit in ms.
+	MaxMs *int32 `json:"maxMs,omitempty"`
+
+	// Name Name, unique per step: letters, digits, `_`, `.`, `-`, up to 32 characters.
+	Name *string `json:"name,omitempty"`
+
+	// Path `json`: dot path with array indexes.
+	Path *string `json:"path,omitempty"`
+
+	// Step Step whose responses are checked: `primary` (the default) for the profile's own request, or a follow-up step name.
+	Step *string `json:"step,omitempty"`
+
+	// Text `bodyContains`, `bodyNotContains`: the text, case-sensitive.
+	Text *string `json:"text,omitempty"`
+
+	// Type What to check. `status`: the status matches one of `values` (`200`, `2xx`, `301-302`). `latency`: the response arrived within `maxMs`. `bodyContains`, `bodyNotContains`: the body contains, or doesn't contain, `text`. `json`: the body is JSON with a value at `path` (`data.items[0].id`), equal to `equals` when given. `header`: the response has `header`, equal to `equals` or containing `contains` when given. Body checks read at most 1 MiB of body locally and 64 KiB on remote agents; a larger body fails them.
+	Type *CheckRuleType `json:"type,omitempty"`
+
+	// Values `status`: codes, classes or ranges.
+	Values *[]string `json:"values,omitempty"`
+}
+
+// CheckRuleType What to check. `status`: the status matches one of `values` (`200`, `2xx`, `301-302`). `latency`: the response arrived within `maxMs`. `bodyContains`, `bodyNotContains`: the body contains, or doesn't contain, `text`. `json`: the body is JSON with a value at `path` (`data.items[0].id`), equal to `equals` when given. `header`: the response has `header`, equal to `equals` or containing `contains` when given. Body checks read at most 1 MiB of body locally and 64 KiB on remote agents; a larger body fails them.
+type CheckRuleType string
 
 // CountComparison defines model for CountComparison.
 type CountComparison struct {
@@ -947,19 +1060,31 @@ type RunSummary struct {
 	TotalRequests     *int64     `json:"totalRequests,omitempty"`
 }
 
-// RunThreshold Pass/fail criterion checked against a run's final metrics. A run whose thresholds don't all hold is marked `thresholdStatus: FAIL`, and `tm runs start --wait` exits 99.
+// RunThreshold Pass/fail criterion checked against a run's final metrics. A run whose thresholds don't all hold is marked `thresholdStatus: FAIL`, and `tm runs start --wait` exits 99. With `abortOnFail`, it is also checked about once a second while the run is live, and a breach stops the run early.
 type RunThreshold struct {
-	// Metric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample. `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`.
+	// AbortOnFail Also check while the run is live and stop it as soon as this threshold fails. Not allowed with `avgRps`/`peakRps`. The run is recorded with `endReason: ABORTED` and fails its thresholds.
+	AbortOnFail *bool `json:"abortOnFail,omitempty"`
+
+	// Check `checks` only: the name of one check to measure.
+	Check *string `json:"check,omitempty"`
+
+	// DelayAbortSeconds With `abortOnFail`: seconds into the run before it may abort, so warm-up noise doesn't stop it (0-3600, default 10). It also waits for at least 50 samples of the metric.
+	DelayAbortSeconds *int32 `json:"delayAbortSeconds,omitempty"`
+
+	// Metric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample (for a `step`, they are percentiles over the whole run). `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. `checks`: percent (0-100) of check evaluations that passed.
 	Metric *RunThresholdMetric `json:"metric,omitempty"`
 
 	// Op Comparison the metric must satisfy.
 	Op *RunThresholdOp `json:"op,omitempty"`
 
+	// Step Follow-up step to measure instead of the profile's own request. Not allowed with `avgRps`/`peakRps`. For `checks`, omit it to count every check, or give a step (`primary` for the profile's request) to count only that step's.
+	Step *string `json:"step,omitempty"`
+
 	// Value Limit, in the metric's unit (ms, percent or requests/s).
 	Value *float64 `json:"value,omitempty"`
 }
 
-// RunThresholdMetric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample. `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`.
+// RunThresholdMetric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample (for a `step`, they are percentiles over the whole run). `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. `checks`: percent (0-100) of check evaluations that passed.
 type RunThresholdMetric string
 
 // RunThresholdOp Comparison the metric must satisfy.
@@ -1039,6 +1164,12 @@ type TrafficRunControlResponse struct {
 	ProfileId *int64  `json:"profileId,omitempty"`
 	RunId     *string `json:"runId,omitempty"`
 	Status    *string `json:"status,omitempty"`
+}
+
+// UpdateChecksRequest defines model for UpdateChecksRequest.
+type UpdateChecksRequest struct {
+	// Checks The profile's complete new set of checks; `[]` removes them. Required: a body without it (e.g. a mistyped key) is rejected rather than read as `[]`.
+	Checks []CheckRule `json:"checks"`
 }
 
 // UpdateThresholdsRequest defines model for UpdateThresholdsRequest.
@@ -1193,6 +1324,9 @@ type ImportProfileJSONRequestBody ImportProfileJSONBody
 
 // UpdateProfileJSONRequestBody defines body for UpdateProfile for application/json ContentType.
 type UpdateProfileJSONRequestBody = ApiProfileRequest
+
+// ReplaceChecksJSONRequestBody defines body for ReplaceChecks for application/json ContentType.
+type ReplaceChecksJSONRequestBody = UpdateChecksRequest
 
 // StartRunJSONRequestBody defines body for StartRun for application/json ContentType.
 type StartRunJSONRequestBody = ApiRunStartRequest
@@ -1376,6 +1510,11 @@ type ClientInterface interface {
 	UpdateProfileWithBody(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	UpdateProfile(ctx context.Context, id int64, body UpdateProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReplaceChecksWithBody request with any body
+	ReplaceChecksWithBody(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	ReplaceChecks(ctx context.Context, id int64, body ReplaceChecksJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ExportProfile request
 	ExportProfile(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1834,6 +1973,30 @@ func (c *Client) UpdateProfileWithBody(ctx context.Context, id int64, contentTyp
 
 func (c *Client) UpdateProfile(ctx context.Context, id int64, body UpdateProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateProfileRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ReplaceChecksWithBody(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReplaceChecksRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ReplaceChecks(ctx context.Context, id int64, body ReplaceChecksJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReplaceChecksRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3187,6 +3350,53 @@ func NewUpdateProfileRequestWithBody(server string, id int64, contentType string
 	return req, nil
 }
 
+// NewReplaceChecksRequest calls the generic ReplaceChecks builder with application/json body
+func NewReplaceChecksRequest(server string, id int64, body ReplaceChecksJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReplaceChecksRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewReplaceChecksRequestWithBody generates requests for ReplaceChecks with any type of body
+func NewReplaceChecksRequestWithBody(server string, id int64, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/%s/checks", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewExportProfileRequest generates requests for ExportProfile
 func NewExportProfileRequest(server string, id int64) (*http.Request, error) {
 	var err error
@@ -3912,6 +4122,11 @@ type ClientWithResponsesInterface interface {
 	UpdateProfileWithBodyWithResponse(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateProfileResponse, error)
 
 	UpdateProfileWithResponse(ctx context.Context, id int64, body UpdateProfileJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateProfileResponse, error)
+
+	// ReplaceChecksWithBodyWithResponse request with any body
+	ReplaceChecksWithBodyWithResponse(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplaceChecksResponse, error)
+
+	ReplaceChecksWithResponse(ctx context.Context, id int64, body ReplaceChecksJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplaceChecksResponse, error)
 
 	// ExportProfileWithResponse request
 	ExportProfileWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*ExportProfileResponse, error)
@@ -4755,6 +4970,35 @@ func (r UpdateProfileResponse) ContentType() string {
 	return ""
 }
 
+type ReplaceChecksResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r ReplaceChecksResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReplaceChecksResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReplaceChecksResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ExportProfileResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5519,6 +5763,23 @@ func (c *ClientWithResponses) UpdateProfileWithResponse(ctx context.Context, id 
 	return ParseUpdateProfileResponse(rsp)
 }
 
+// ReplaceChecksWithBodyWithResponse request with arbitrary body returning *ReplaceChecksResponse
+func (c *ClientWithResponses) ReplaceChecksWithBodyWithResponse(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplaceChecksResponse, error) {
+	rsp, err := c.ReplaceChecksWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReplaceChecksResponse(rsp)
+}
+
+func (c *ClientWithResponses) ReplaceChecksWithResponse(ctx context.Context, id int64, body ReplaceChecksJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplaceChecksResponse, error) {
+	rsp, err := c.ReplaceChecks(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReplaceChecksResponse(rsp)
+}
+
 // ExportProfileWithResponse request returning *ExportProfileResponse
 func (c *ClientWithResponses) ExportProfileWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*ExportProfileResponse, error) {
 	rsp, err := c.ExportProfile(ctx, id, reqEditors...)
@@ -6128,6 +6389,22 @@ func ParseUpdateProfileResponse(rsp *http.Response) (*UpdateProfileResponse, err
 	}
 
 	response := &UpdateProfileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseReplaceChecksResponse parses an HTTP response from a ReplaceChecksWithResponse call
+func ParseReplaceChecksResponse(rsp *http.Response) (*ReplaceChecksResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReplaceChecksResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}

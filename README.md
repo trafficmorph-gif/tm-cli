@@ -90,6 +90,7 @@ tm v0.4.0 (spec v1)
 ## Authentication
 
 Commands that talk to the server — `tm profiles list|get`,
+`tm profiles checks show|set`,
 `tm runs start|stop|pause|resume`, `tm history get`,
 `tm metrics-export show|set|test|delete` — require both
 an API key and a base URL. Offline / local commands (`tm version`,
@@ -130,7 +131,7 @@ your CI script can branch:
 | 2 | FAIL — one or more checks crossed the failure threshold |
 | 3 | WARN — one or more checks crossed the warn threshold |
 | 4 | NO_BASELINE — no baseline run designated for the profile |
-| 99 | Thresholds failed — see below |
+| 99 | Thresholds failed, including a run an `abortOnFail` threshold stopped early — see below |
 
 ### CI gating — fail the build on absolute limits (thresholds)
 
@@ -181,10 +182,13 @@ failing.
 | `p50` `p75` `p95` `p99` | ms | Response time percentiles, as shown on the run page* |
 | `errorRate` | % (0–100) | Requests with a non-2xx status or no response |
 | `avgRps` `peakRps` | requests/s | Requests sent, counted when dispatched whether or not a response came back. They drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. On profiles with `loadModel: USERS` they are the throughput the users achieve, so they also drop when the target slows down |
+| `checks` | % (0–100) | Check results that passed — see [Checks](#checks--assertions-on-every-response) |
 
 Operators are `<`, `<=`, `>`, `>=`; up to 20 thresholds per profile. A
 threshold whose metric has no data — a latency limit on a run where
 nothing got a response — **fails** rather than passing on missing data.
+A run keeps the thresholds it started with, even if they are changed
+while it runs.
 
 \*They are a sample-weighted mean of 5-second bucket percentiles, not
 percentiles pooled across the whole run. On a spiky run they can read
@@ -207,6 +211,103 @@ tm runs start 42 --wait --fail-on-verdict FAIL --tag "$GITHUB_SHA" --region eu-w
 
 `--tag` can be repeated or comma-separated (up to 20 tags); tags are
 stored lowercase on the run's history row.
+
+#### Follow-up steps, single checks, and stopping a run early
+
+A threshold can also carry:
+
+| Field | Meaning |
+|---|---|
+| `step` | Measure a follow-up step of the response script instead of the profile's own request. Not allowed with `avgRps` / `peakRps`. For a step, latency percentiles are taken over the whole run. With `checks`, omit it to count every check, or name a step (`primary` for the profile's own request) to count only that step's checks |
+| `check` | `checks` only: measure the one check with this name |
+| `abortOnFail` | Also evaluate the threshold while the run is live, about once a second, and stop the run as soon as it fails. Not allowed with `avgRps` / `peakRps` |
+| `delayAbortSeconds` | With `abortOnFail`: seconds into the run before it may abort, so warm-up noise doesn't stop it (0–3600, default 10) |
+
+```json
+{"thresholds": [
+  {"metric": "p95",       "op": "<",  "value": 500, "step": "checkout"},
+  {"metric": "errorRate", "op": "<=", "value": 5,   "abortOnFail": true, "delayAbortSeconds": 30},
+  {"metric": "checks",    "op": ">=", "value": 99,  "check": "status-ok"}
+]}
+```
+
+Besides the delay, an aborting threshold waits until its metric has at
+least 50 samples. A run it stops ends with status `COMPLETED`, but its
+history row has `endReason: ABORTED` and an `abortReason`, and its
+thresholds fail. `tm runs start --wait` returns as soon as the run
+stops, marks the threshold that stopped it (its `actual` is the value
+at that moment), and exits **99**; `--no-thresholds` reports it without
+failing:
+
+```
+Aborted:      errorRate was 12.5% (limit <= 5%)
+Thresholds:   FAIL
+  pass  p95 of step checkout < 500ms (actual 312ms)
+  FAIL  errorRate <= 5% (actual 12.5%; aborted the run)
+  pass  checks of check status-ok >= 99% (actual 99.6%)
+Checks:
+  status-ok  primary  99.6%  (2988 passed, 12 failed)
+```
+
+### Checks — assertions on every response
+
+Checks are assertions on every response of a step, each counted as
+passed or failed. They are stored on the profile:
+
+| Type | Fields | Passes when |
+|---|---|---|
+| `status` | `values` | the status matches one of the codes, classes or ranges, e.g. `["200"]`, `["2xx"]`, `["301-302"]` |
+| `latency` | `maxMs` | the response arrived within `maxMs` ms |
+| `bodyContains` | `text` | the body contains `text` (case-sensitive) |
+| `bodyNotContains` | `text` | the body doesn't contain `text` |
+| `json` | `path`, optional `equals` | the body is JSON with a value at `path` (a dot path with array indexes, e.g. `data.items[0].id`), equal to `equals` when given (compared as text: `true`, `42`, `shipped`) |
+| `header` | `header`, optional `equals` or `contains` | the response has the header (name case-insensitive), equal to `equals` or containing `contains` when given |
+
+Every check has a `name` (letters, digits, `_`, `.`, `-`, up to 32
+characters, unique per step) and an optional `step`: `primary`, the
+profile's own request (the default), or a follow-up step name. Up to 20
+per profile. A response that never came back fails every check on its
+step; a request that was never sent (shed, unverified domain, chain
+limit) isn't counted. Body checks read at most 1 MiB of body (64 KiB on
+remote agents); a larger body fails them.
+
+```bash
+cat > checks.json <<'JSON'
+[
+  {"name": "status-ok", "type": "status",  "values": ["2xx"]},
+  {"name": "fast",      "type": "latency", "maxMs": 800},
+  {"name": "shipped",   "step": "checkout", "type": "json", "path": "order.status", "equals": "shipped"}
+]
+JSON
+
+tm profiles checks set 42 --file checks.json   # replaces ALL of the profile's checks
+tm profiles checks show 42                     # list them
+```
+
+```
+$ tm profiles checks show 42
+NAME       STEP      TYPE     CONDITION
+status-ok  primary   status   2xx
+fast       primary   latency  within 800 ms
+shipped    checkout  json     order.status = "shipped"
+```
+
+`set` reads a JSON array of checks, or `{"checks": [...]}`, from the
+file (`--file -` reads standard input) and leaves every other profile
+setting alone. `[]` removes every check; a file that is empty, or an
+object without a `checks` key, is refused rather than read as "no
+checks". The server validates the checks and names the one it rejects
+(`Check 2: unknown type 'regex'. ...`); on success `set` prints them as
+saved, with defaults such as the step filled in. `show --json` prints
+`{"checks": [...]}`, which `set` accepts, so
+`tm profiles checks show 42 --json | tm profiles checks set 43 --file -`
+copies them. A run keeps the checks it started with.
+
+Runs report the pass/fail counts live (`GET /api/v1/profiles/{id}/status`)
+and in history (`checkResults`), and `tm runs start --wait` lists them.
+To gate on them, add a `checks` threshold: `{"metric": "checks", "op":
+">=", "value": 99}` fails the run when fewer than 99% of all check
+results passed, and `"check": "shipped"` narrows it to one check.
 
 ### List profiles
 

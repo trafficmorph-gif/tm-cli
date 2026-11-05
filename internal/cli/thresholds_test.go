@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -130,5 +132,170 @@ func TestDescribeThreshold_PrintsPlainDecimals(t *testing.T) {
 		if got := describeThreshold(results[i]); got != want {
 			t.Errorf("result %d: got %q, want %q", i, got, want)
 		}
+	}
+}
+
+// abortedRow is a run an abortOnFail threshold stopped: still COMPLETED on
+// the profile, but the history row carries the reason and the trigger.
+const abortedRow = `{
+  "id": 52,
+  "autoVerdict": "PASS",
+  "thresholdStatus": "FAIL",
+  "endReason": "ABORTED",
+  "abortReason": "p95 of step checkout was 812.4 ms (limit < 500 ms)",
+  "thresholdResults": [
+    {"metric": "p95", "op": "<", "value": 500.0, "actual": 812.4, "passed": false,
+     "step": "checkout", "triggeredAbort": true},
+    {"metric": "checks", "op": ">=", "value": 99.0, "actual": 99.2, "passed": true, "check": "status-ok"},
+    {"metric": "checks", "op": ">=", "value": 100.0, "actual": 97.5, "passed": false,
+     "check": "shipped", "step": "checkout"}
+  ],
+  "checkResults": [
+    {"step": "primary", "name": "status-ok", "pass": 1240, "fail": 10},
+    {"step": "checkout", "name": "shipped", "pass": 390, "fail": 10},
+    {"step": "primary", "name": "fast", "pass": 1250, "fail": 0}
+  ]
+}`
+
+func TestDescribeThreshold_NamesCheckAndStepAndMarksTheTrigger(t *testing.T) {
+	results := thresholdResults(decodeHistory(t, abortedRow))
+	for i, want := range []string{
+		"p95 of step checkout < 500ms (actual 812.4ms; aborted the run)",
+		"checks of check status-ok >= 99% (actual 99.2%)",
+		"checks of check shipped of step checkout >= 100% (actual 97.5%)",
+	} {
+		if got := describeThreshold(results[i]); got != want {
+			t.Errorf("result %d: got %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestResolveThresholdExit_AbortedRunExits99NamingTheTrigger(t *testing.T) {
+	err := resolveThresholdExit(decodeHistory(t, abortedRow))
+	ec, ok := err.(interface{ ExitCode() int })
+	if !ok || ec.ExitCode() != 99 {
+		t.Fatalf("got %v, want exit 99", err)
+	}
+	want := "thresholds failed (an abortOnFail threshold stopped the run early): " +
+		"p95 of step checkout < 500ms (actual 812.4ms; aborted the run); " +
+		"checks of check shipped of step checkout >= 100% (actual 97.5%)"
+	if err.Error() != want {
+		t.Errorf("got  %q\nwant %q", err.Error(), want)
+	}
+}
+
+func TestPrintHistorySummary_AbortAndChecks(t *testing.T) {
+	var buf bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&buf)
+
+	printHistorySummary(cmd, decodeHistory(t, abortedRow))
+
+	out := buf.String()
+	for _, want := range []string{
+		"Aborted:      p95 of step checkout was 812.4 ms (limit < 500 ms)\n",
+		"  FAIL  p95 of step checkout < 500ms (actual 812.4ms; aborted the run)\n",
+		"Checks:\n",
+		"  status-ok  primary   99.2%  (1240 passed, 10 failed)\n",
+		"  shipped    checkout  97.5%  (390 passed, 10 failed)\n",
+		"  fast       primary   100%   (1250 passed, 0 failed)\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("summary missing %q:\n%s", want, out)
+		}
+	}
+	// Aborted comes before the threshold list it explains.
+	if strings.Index(out, "Aborted:") > strings.Index(out, "Thresholds:") {
+		t.Errorf("Aborted line should precede the thresholds:\n%s", out)
+	}
+}
+
+func TestPrintHistorySummary_CompletedRunWithoutChecksAddsNothing(t *testing.T) {
+	var buf bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&buf)
+
+	printHistorySummary(cmd, decodeHistory(t, `{"id": 1, "endReason": "COMPLETED", "abortReason": null, "checkResults": []}`))
+
+	if out := buf.String(); strings.Contains(out, "Aborted") || strings.Contains(out, "Checks") {
+		t.Errorf("summary of a plain run mentions abort or checks:\n%s", out)
+	}
+}
+
+func TestPrintHistorySummary_AbortWithoutReason(t *testing.T) {
+	var buf bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&buf)
+
+	printHistorySummary(cmd, map[string]interface{}{"endReason": "ABORTED"})
+
+	if !strings.Contains(buf.String(), "Aborted:      stopped early by an abortOnFail threshold") {
+		t.Errorf("summary:\n%s", buf.String())
+	}
+}
+
+func TestFormatPassRate(t *testing.T) {
+	cases := []struct {
+		pass, fail int64
+		want       string
+	}{
+		{1240, 10, "99.2%"},
+		{2, 1, "66.66%"},
+		{99999, 1, "99.99%"}, // rounded down: a check with failures never reads 100%
+		{1, 0, "100%"},
+		{0, 5, "0%"},
+		{0, 0, "-"},
+	}
+	for _, c := range cases {
+		if got := formatPassRate(c.pass, c.fail); got != c.want {
+			t.Errorf("formatPassRate(%d, %d) = %q, want %q", c.pass, c.fail, got, c.want)
+		}
+	}
+}
+
+// abortedRunServer serves a `runs start --wait` against a profile whose run
+// an abortOnFail threshold stopped: no history before the start, then the
+// aborted row (abortedRow, with the runId the start returned).
+func abortedRunServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	started := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/profiles/42/start":
+			started = true
+			_, _ = w.Write([]byte(`{"runId": "run-52", "profileId": 42, "status": "RUNNING"}`))
+		case r.URL.Path == "/api/v1/profiles/42":
+			_, _ = w.Write([]byte(`{"id": 42, "status": "COMPLETED"}`))
+		case r.URL.Path == "/api/v1/history" && !started:
+			_, _ = w.Write([]byte(`{"content": []}`))
+		case r.URL.Path == "/api/v1/history":
+			row := strings.Replace(abortedRow, `"id": 52,`, `"id": 52, "runId": "run-52",`, 1)
+			_, _ = w.Write([]byte(`{"content": [` + row + `]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error": "unexpected ` + r.URL.Path + `"}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestRunsStartWait_AbortedRunExits99UnlessNoThresholds(t *testing.T) {
+	out, err := runTM(t, abortedRunServer(t).URL, "", "runs", "start", "42", "--wait")
+	ec, ok := err.(interface{ ExitCode() int })
+	if !ok || ec.ExitCode() != 99 || !strings.Contains(err.Error(), "aborted the run") {
+		t.Fatalf("err = %v, want exit 99 naming the threshold that aborted the run", err)
+	}
+	if !strings.Contains(out, "Aborted:      p95 of step checkout was 812.4 ms") {
+		t.Errorf("output does not say the run was aborted:\n%s", out)
+	}
+
+	out, err = runTM(t, abortedRunServer(t).URL, "", "runs", "start", "42", "--wait", "--no-thresholds")
+	if err != nil {
+		t.Fatalf("--no-thresholds: err = %v, want exit 0", err)
+	}
+	if !strings.Contains(out, "Aborted:") || !strings.Contains(out, "Thresholds:   FAIL") {
+		t.Errorf("--no-thresholds should still report the abort and thresholds:\n%s", out)
 	}
 }

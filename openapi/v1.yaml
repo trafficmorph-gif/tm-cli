@@ -110,7 +110,7 @@ paths:
 
         Name uniqueness is NOT enforced server-side: PUT will happily produce a duplicate-named pair under the same user. Subsequent name-keyed operations (POST `/profiles` upsert) would then resolve to the most-recently-created duplicate, which is rarely what the caller wanted. Clients that care about uniqueness (e.g. the MCP server's `tm_update_profile`) should pre-flight a `GET /profiles` and reject renames that would collide.
 
-        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs` and `thresholds` keep their stored values when omitted; every other field is replaced from the body.
+        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds` and `checks` keep their stored values when omitted; every other field is replaced from the body.
       operationId: updateProfile
       parameters:
       - name: id
@@ -170,9 +170,9 @@ paths:
       - Profiles
       summary: Replace a profile's thresholds
       description: |-
-        Sets the profile's pass/fail thresholds and leaves every other field alone — the way to keep thresholds in a repository and apply them from CI without resending the whole profile. Body: `{"thresholds": [{"metric": "p95", "op": "<", "value": 200}]}`; `[]` removes them. A body without `thresholds` (e.g. a mistyped key) is rejected with 400 rather than read as `[]`. Metrics: `p50`, `p75`, `p95`, `p99` (ms), `errorRate` (percent), `avgRps`, `peakRps`. Operators: `<`, `<=`, `>`, `>=`. Up to 20.
+        Sets the profile's pass/fail thresholds and leaves every other field alone — the way to keep thresholds in a repository and apply them from CI without resending the whole profile. Body: `{"thresholds": [{"metric": "p95", "op": "<", "value": 200}]}`; `[]` removes them. A body without `thresholds` (e.g. a mistyped key) is rejected with 400 rather than read as `[]`. Metrics: `p50`, `p75`, `p95`, `p99` (ms), `errorRate` (percent), `avgRps`, `peakRps`, `checks` (percent of checks passed). Operators: `<`, `<=`, `>`, `>=`. Up to 20. A threshold can measure a follow-up `step` (not `avgRps`/`peakRps`), one `check`, and with `abortOnFail` stop the run as soon as it fails.
 
-        A run in progress is judged by the thresholds the profile has when it ends. A threshold whose metric has no data (e.g. a latency limit on a run where nothing got a response) fails.
+        A run in progress keeps the thresholds it started with. A threshold whose metric has no data (e.g. a latency limit on a run where nothing got a response) fails.
       operationId: replaceThresholds
       parameters:
       - name: id
@@ -203,6 +203,51 @@ paths:
             \ missing, or a threshold is invalid. Body: `{\"error\": \"Threshold 2:\
             \ unknown metric 'p90'. Use one of p50, p75, p95, p99, errorRate, avgRps,\
             \ peakRps.\"}`."
+          content:
+            '*/*':
+              schema:
+                type: object
+                additionalProperties:
+                  type: object
+  /api/v1/profiles/{id}/checks:
+    put:
+      tags:
+      - Profiles
+      summary: Replace a profile's checks
+      description: |-
+        Sets the profile's response checks and leaves every other field alone. Body: `{"checks": [{"name": "ok", "type": "status", "values": ["2xx"]}]}`; `[]` removes them. A body without `checks` is rejected with 400 rather than read as `[]`. Types: `status`, `latency`, `bodyContains`, `bodyNotContains`, `json`, `header` (see `CheckRule`). Up to 20; names unique per step.
+
+        Every response of the check's step counts as passed or failed; runs report the counts live (`GET /profiles/{id}/status`) and in history (`checkResults`), and a `checks` threshold gates on the pass rate. A run in progress keeps the checks it started with.
+      operationId: replaceChecks
+      parameters:
+      - name: id
+        in: path
+        description: Profile id.
+        required: true
+        schema:
+          type: integer
+          format: int64
+        example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateChecksRequest"
+        required: true
+      responses:
+        "400":
+          description: "Profile not found or not owned by this user, `checks` missing,\
+            \ or a check is invalid. Body: `{\"error\": \"Check 2: unknown type 'regex'.\
+            \ Use one of status, latency, ...\"}`."
+          content:
+            '*/*':
+              schema:
+                type: object
+                additionalProperties:
+                  type: object
+        "200":
+          description: "The checks now stored, normalised (e.g. the step defaults\
+            \ to `primary`)."
           content:
             '*/*':
               schema:
@@ -347,7 +392,7 @@ paths:
 
         If the request body includes a `schedule` block, a `ScheduledRun` is created or replaced in the same logical transaction.
 
-        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs` and `thresholds` keep their stored values when omitted (null); every other field is replaced from the body.
+        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds` and `checks` keep their stored values when omitted (null); every other field is replaced from the body.
       operationId: createProfile
       requestBody:
         content:
@@ -1700,12 +1745,86 @@ components:
             \ --wait` exits 99. Null keeps the current thresholds; `[]` removes them."
           items:
             $ref: "#/components/schemas/RunThreshold"
+        checks:
+          type: array
+          description: "Response checks: assertions counted pass/fail on every response\
+            \ of a step (see `CheckRule`). Up to 20. Runs report pass rates live and\
+            \ in history, and a `checks` threshold gates on them. Null keeps the current\
+            \ checks; `[]` removes them."
+          items:
+            $ref: "#/components/schemas/CheckRule"
         schedule:
           $ref: "#/components/schemas/ScheduleBlock"
       description: "Create or update payload for a traffic profile. The `points` array\
         \ defines the RPS curve (one or more (x,y) coordinates where x is seconds\
         \ since run-start and y is target RPS). The optional `schedule` block atomically\
         \ creates or replaces an automated schedule alongside the profile."
+    CheckRule:
+      type: object
+      properties:
+        name:
+          type: string
+          description: "Name, unique per step: letters, digits, `_`, `.`, `-`, up\
+            \ to 32 characters."
+          example: status-ok
+        step:
+          type: string
+          description: "Step whose responses are checked: `primary` (the default)\
+            \ for the profile's own request, or a follow-up step name."
+          example: primary
+        type:
+          type: string
+          description: "What to check. `status`: the status matches one of `values`\
+            \ (`200`, `2xx`, `301-302`). `latency`: the response arrived within `maxMs`.\
+            \ `bodyContains`, `bodyNotContains`: the body contains, or doesn't contain,\
+            \ `text`. `json`: the body is JSON with a value at `path` (`data.items[0].id`),\
+            \ equal to `equals` when given. `header`: the response has `header`, equal\
+            \ to `equals` or containing `contains` when given. Body checks read at\
+            \ most 1 MiB of body locally and 64 KiB on remote agents; a larger body\
+            \ fails them."
+          enum:
+          - status
+          - latency
+          - bodyContains
+          - bodyNotContains
+          - json
+          - header
+        values:
+          type: array
+          description: "`status`: codes, classes or ranges."
+          example:
+          - 2xx
+          items:
+            type: string
+            description: "`status`: codes, classes or ranges."
+            example: "[\"2xx\"]"
+        maxMs:
+          type: integer
+          description: "`latency`: the limit in ms."
+          format: int32
+          example: 500
+        text:
+          type: string
+          description: "`bodyContains`, `bodyNotContains`: the text, case-sensitive."
+        path:
+          type: string
+          description: "`json`: dot path with array indexes."
+          example: order.status
+        equals:
+          type: string
+          description: "`json`, `header`: the exact expected value. For `json`, compared\
+            \ with the value's text (`true`, `42`, `shipped`)."
+        header:
+          type: string
+          description: "`header`: the header name, case-insensitive."
+          example: content-type
+        contains:
+          type: string
+          description: "`header`: text the value must contain."
+      description: "An assertion on every response of a step, counted as passed or\
+        \ failed. A response that never came back fails every check on its step; a\
+        \ request that was never sent (shed, unverified domain, chain limit) is not\
+        \ counted."
     RunThreshold:
       type: object
       properties:
@@ -1714,12 +1833,13 @@ components:
           description: "Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms,\
             \ as the run page shows it — a sample-weighted mean of 5-second bucket\
             \ percentiles, so it can read far below the run-wide percentile on a spiky\
-            \ run, and requests that got no response add no sample. `errorRate`: percent\
-            \ (0-100) of requests that got a non-2xx status or no response. `avgRps`,\
-            \ `peakRps`: requests per second sent, counted when dispatched whether\
-            \ or not a response came back — they drop when a plan, profile or account\
-            \ limit throttles the run, not when the target fails, so pair them with\
-            \ `errorRate`."
+            \ run, and requests that got no response add no sample (for a `step`,\
+            \ they are percentiles over the whole run). `errorRate`: percent (0-100)\
+            \ of requests that got a non-2xx status or no response. `avgRps`, `peakRps`:\
+            \ requests per second sent, counted when dispatched whether or not a response\
+            \ came back — they drop when a plan, profile or account limit throttles\
+            \ the run, not when the target fails, so pair them with `errorRate`. `checks`:\
+            \ percent (0-100) of check evaluations that passed."
           example: p95
           enum:
           - p50
@@ -1729,6 +1849,7 @@ components:
           - errorRate
           - avgRps
           - peakRps
+          - checks
         op:
           type: string
           description: Comparison the metric must satisfy.
@@ -1743,9 +1864,33 @@ components:
           description: "Limit, in the metric's unit (ms, percent or requests/s)."
           format: double
           example: 200
+        step:
+          type: string
+          description: "Follow-up step to measure instead of the profile's own request.\
+            \ Not allowed with `avgRps`/`peakRps`. For `checks`, omit it to count\
+            \ every check, or give a step (`primary` for the profile's request) to\
+            \ count only that step's."
+          example: checkout
+        check:
+          type: string
+          description: "`checks` only: the name of one check to measure."
+          example: status-ok
+        abortOnFail:
+          type: boolean
+          description: "Also check while the run is live and stop it as soon as this\
+            \ threshold fails. Not allowed with `avgRps`/`peakRps`. The run is recorded\
+            \ with `endReason: ABORTED` and fails its thresholds."
+        delayAbortSeconds:
+          type: integer
+          description: "With `abortOnFail`: seconds into the run before it may abort,\
+            \ so warm-up noise doesn't stop it (0-3600, default 10). It also waits\
+            \ for at least 50 samples of the metric."
+          format: int32
+          example: 30
       description: "Pass/fail criterion checked against a run's final metrics. A run\
         \ whose thresholds don't all hold is marked `thresholdStatus: FAIL`, and `tm\
-        \ runs start --wait` exits 99."
+        \ runs start --wait` exits 99. With `abortOnFail`, it is also checked about\
+        \ once a second while the run is live, and a breach stops the run early."
     ScheduleBlock:
       required:
       - mode
@@ -1860,6 +2005,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RunThreshold"
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/CheckRule"
         createdAt:
           type: string
           format: date-time
@@ -1928,6 +2077,18 @@ components:
             \ rather than read as `[]`."
           items:
             $ref: "#/components/schemas/RunThreshold"
+    UpdateChecksRequest:
+      required:
+      - checks
+      type: object
+      properties:
+        checks:
+          type: array
+          description: "The profile's complete new set of checks; `[]` removes them.\
+            \ Required: a body without it (e.g. a mistyped key) is rejected rather\
+            \ than read as `[]`."
+          items:
+            $ref: "#/components/schemas/CheckRule"
     MetricsExportConfigRequest:
       type: object
       properties:
@@ -2488,10 +2649,42 @@ components:
           description: "USERS-mode profiles: users the curve asks for right now, after\
             \ the plan's cap. Null for RPS runs."
           format: int32
+        checks:
+          type: array
+          description: Pass/fail counts so far for each of the profile's checks; empty
+            when it has none.
+          items:
+            $ref: "#/components/schemas/CheckResult"
+        endReason:
+          type: string
+          description: "Once the run has ended: `COMPLETED`, or `ABORTED` when an\
+            \ `abortOnFail` threshold stopped it. Null while it runs."
+          enum:
+          - COMPLETED
+          - ABORTED
+        abortReason:
+          type: string
+          description: "Why an aborted run stopped, e.g. `p95 was 812.4 ms (limit\
+            \ < 500 ms)`."
       description: Live state of the profile's current run. `IDLE` when nothing is
         running; a finished run reports `COMPLETED` with its final counters until
         the profile is started or stopped again. Final metrics and the verdict land
         in `/api/v1/history`.
+    CheckResult:
+      type: object
+      properties:
+        step:
+          type: string
+          description: '`primary` or the follow-up step name.'
+        name:
+          type: string
+        pass:
+          type: integer
+          format: int64
+        fail:
+          type: integer
+          format: int64
+      description: Pass/fail counts of one check over a run.
     RunStatusBucket:
       type: object
       properties:

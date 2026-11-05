@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -178,7 +179,9 @@ func newRunsCmd() *cobra.Command {
 // profile (p95 < 200, errorRate <= 1, ...). With --wait, a run that
 // breaks any of them exits 99 — the code k6 uses — whether or not
 // --fail-on-verdict is set, and before the verdict gate is consulted.
-// --no-thresholds reports them without failing.
+// --no-thresholds reports them without failing. A run stopped early by
+// an abortOnFail threshold ends COMPLETED with thresholdStatus FAIL, so
+// it takes the same path.
 func newRunsStartCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start <profile-id>",
@@ -194,8 +197,12 @@ With --wait, a run that breaks any of the profile's thresholds (e.g. p95 < 200)
 exits 99. This happens without --fail-on-verdict and is checked first; pass
 --no-thresholds to report them without failing.
 
+A threshold with abortOnFail stops the run as soon as it fails. --wait then
+returns early: the run ends COMPLETED but its history row says ABORTED and why,
+its thresholds fail, and it exits 99 like any other threshold failure.
+
 Exit codes:
-  99  thresholds failed (--wait; see above)
+  99  thresholds failed, including a run an abortOnFail threshold stopped (--wait)
   2   FAIL          --fail-on-verdict: a check crossed the failure threshold
   3   WARN          --fail-on-verdict: a check crossed the warn threshold
   4   NO_BASELINE   --fail-on-verdict: no baseline run designated for the profile
@@ -206,7 +213,7 @@ Exit codes:
 		RunE:        runStart,
 	}
 	cmd.Flags().BoolVar(&runsStart.wait, "wait", false,
-		"Wait for the run to finish before returning")
+		"Wait for the run to finish, or for an abortOnFail threshold to stop it, before returning")
 	cmd.Flags().StringVar(&runsStart.failOnVerdict, "fail-on-verdict", "",
 		"Comma-separated list of verdicts that should produce a non-zero exit (FAIL, WARN, NO_BASELINE). Requires --wait.")
 	cmd.Flags().DurationVar(&runsStart.pollInterval, "poll-interval", 5*time.Second,
@@ -393,10 +400,21 @@ func resolveThresholdExit(history map[string]interface{}) error {
 		}
 	}
 	msg := "thresholds failed"
+	if isAborted(history) {
+		msg += " (an abortOnFail threshold stopped the run early)"
+	}
 	if len(failed) > 0 {
 		msg += ": " + strings.Join(failed, "; ")
 	}
 	return &exitCodeError{code: exitCodeThresholdsFailed, msg: msg}
+}
+
+// isAborted reports whether an abortOnFail threshold stopped the run. Such a
+// run still ends with status COMPLETED; only the history row's endReason
+// tells it apart.
+func isAborted(history map[string]interface{}) bool {
+	reason, _ := history["endReason"].(string)
+	return strings.EqualFold(reason, "ABORTED")
 }
 
 // thresholdResults extracts the per-threshold results from a history row,
@@ -412,16 +430,29 @@ func thresholdResults(history map[string]interface{}) []map[string]interface{} {
 	return out
 }
 
-// describeThreshold renders one result as e.g. "p95 < 200ms (actual 340.5ms)".
+// describeThreshold renders one result as e.g. "p95 < 200ms (actual 340.5ms)",
+// naming the check and step it measures, if any ("checks of check status-ok
+// of step checkout >= 99% (...)"), and marking the one that stopped an
+// aborted run, whose actual is the value at the moment of the abort.
 func describeThreshold(r map[string]interface{}) string {
 	metric, _ := r["metric"].(string)
 	op, _ := r["op"].(string)
 	unit := thresholdUnit(metric)
+	label := metric
+	if check, _ := r["check"].(string); check != "" {
+		label += " of check " + check
+	}
+	if step, _ := r["step"].(string); step != "" {
+		label += " of step " + step
+	}
 	actual := "no data"
 	if a, ok := r["actual"]; ok && a != nil {
 		actual = "actual " + formatThresholdNumber(a) + unit
 	}
-	return fmt.Sprintf("%s %s %s%s (%s)", metric, op, formatThresholdNumber(r["value"]), unit, actual)
+	if triggered, _ := r["triggeredAbort"].(bool); triggered {
+		actual += "; aborted the run"
+	}
+	return fmt.Sprintf("%s %s %s%s (%s)", label, op, formatThresholdNumber(r["value"]), unit, actual)
 }
 
 // formatThresholdNumber prints a history number in plain decimal. The server
@@ -446,7 +477,7 @@ func thresholdUnit(metric string) string {
 	switch metric {
 	case "p50", "p75", "p95", "p99":
 		return "ms"
-	case "errorRate":
+	case "errorRate", "checks":
 		return "%"
 	case "avgRps", "peakRps":
 		return " rps"
@@ -933,6 +964,13 @@ func printHistorySummary(cmd *cobra.Command, h map[string]interface{}) {
 	if reasons, ok := h["autoVerdictReasons"].(string); ok && reasons != "" {
 		fmt.Fprintf(out, "Reasons:      %s\n", reasons)
 	}
+	if isAborted(h) {
+		reason, _ := h["abortReason"].(string)
+		if reason == "" {
+			reason = "stopped early by an abortOnFail threshold"
+		}
+		fmt.Fprintf(out, "Aborted:      %s\n", reason)
+	}
 	if status, ok := h["thresholdStatus"].(string); ok && status != "" {
 		fmt.Fprintf(out, "Thresholds:   %s\n", status)
 		for _, r := range thresholdResults(h) {
@@ -943,6 +981,63 @@ func printHistorySummary(cmd *cobra.Command, h map[string]interface{}) {
 			fmt.Fprintf(out, "  %s  %s\n", mark, describeThreshold(r))
 		}
 	}
+	printCheckResults(out, h)
+}
+
+// printCheckResults lists each check's pass rate and counts from the history
+// row's checkResults, e.g. "  status-ok  primary  99.2%  (1240 passed, 10 failed)".
+// Prints nothing when the profile had no checks.
+func printCheckResults(out io.Writer, h map[string]interface{}) {
+	raw, _ := h["checkResults"].([]interface{})
+	var rows []map[string]interface{}
+	for _, item := range raw {
+		if m, ok := item.(map[string]interface{}); ok {
+			rows = append(rows, m)
+		}
+	}
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Fprintln(out, "Checks:")
+	tw := newTabWriter(out)
+	for _, r := range rows {
+		name, _ := r["name"].(string)
+		step, _ := r["step"].(string)
+		pass, fail := countValue(r["pass"]), countValue(r["fail"])
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t(%d passed, %d failed)\n", name, step, formatPassRate(pass, fail), pass, fail)
+	}
+	_ = tw.Flush()
+}
+
+// formatPassRate prints pass/(pass+fail) as a percentage, rounded down to two
+// decimals so a check with any failure never reads 100%.
+func formatPassRate(pass, fail int64) string {
+	total := pass + fail
+	if total <= 0 {
+		return "-"
+	}
+	hundredths := pass * 10000 / total
+	return strconv.FormatFloat(float64(hundredths)/100, 'f', -1, 64) + "%"
+}
+
+// countValue reads a JSON count decoded with or without UseNumber.
+func countValue(v interface{}) int64 {
+	switch n := v.(type) {
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return i
+		}
+		if f, err := n.Float64(); err == nil {
+			return int64(f)
+		}
+	case float64:
+		return int64(n)
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	}
+	return 0
 }
 
 func newRunsStopCmd() *cobra.Command {
