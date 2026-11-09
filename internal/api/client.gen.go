@@ -545,7 +545,10 @@ type ApiProfileRequest struct {
 	CleanupScript *string      `json:"cleanupScript,omitempty"`
 	Duration      int32        `json:"duration"`
 	HttpMethod    *string      `json:"httpMethod,omitempty"`
-	InitScript    *string      `json:"initScript,omitempty"`
+
+	// HttpOptions HTTP client options for the profile's requests. Omit a field for the default.
+	HttpOptions *HttpOptions `json:"httpOptions,omitempty"`
+	InitScript  *string      `json:"initScript,omitempty"`
 
 	// InterpolationMode How RPS is interpolated between curve points: `SPLINE` (smooth) or `LINEAR`. Null keeps the current mode (`SPLINE` for new profiles).
 	InterpolationMode *ApiProfileRequestInterpolationMode `json:"interpolationMode,omitempty"`
@@ -588,36 +591,39 @@ type ApiProfileRequestLoadModel string
 
 // ApiProfileResponse Full profile view: stored configuration + attached schedule (when present) + the current run status (`idle` / `running` / `paused`). Returned from create / get / update calls so the client never needs follow-up roundtrips to fetch related state.
 type ApiProfileResponse struct {
-	AutoAlertCooldownMinutes *int32                         `json:"autoAlertCooldownMinutes,omitempty"`
-	AutoAlertEnabled         *bool                          `json:"autoAlertEnabled,omitempty"`
-	AutoAlertMinSeverity     *string                        `json:"autoAlertMinSeverity,omitempty"`
-	AutoAlertRecipients      *[]string                      `json:"autoAlertRecipients,omitempty"`
-	CallbackSecret           *string                        `json:"callbackSecret,omitempty"`
-	CallbackUrl              *string                        `json:"callbackUrl,omitempty"`
-	Checks                   *[]CheckRule                   `json:"checks,omitempty"`
-	CleanupScript            *string                        `json:"cleanupScript,omitempty"`
-	CreatedAt                *time.Time                     `json:"createdAt,omitempty"`
-	Duration                 *int32                         `json:"duration,omitempty"`
-	HttpMethod               *string                        `json:"httpMethod,omitempty"`
-	Id                       *int64                         `json:"id,omitempty"`
-	InitScript               *string                        `json:"initScript,omitempty"`
-	InterpolationMode        *string                        `json:"interpolationMode,omitempty"`
-	LoadModel                *string                        `json:"loadModel,omitempty"`
-	Loop                     *bool                          `json:"loop,omitempty"`
-	Name                     *string                        `json:"name,omitempty"`
-	Points                   *[]TrafficProfilePointResponse `json:"points,omitempty"`
-	ReadinessUrl             *string                        `json:"readinessUrl,omitempty"`
-	Region                   *string                        `json:"region,omitempty"`
-	RequestBody              *string                        `json:"requestBody,omitempty"`
-	RequestHeaders           *string                        `json:"requestHeaders,omitempty"`
-	ResponseScript           *string                        `json:"responseScript,omitempty"`
-	Schedule                 *ScheduledRunResponse          `json:"schedule,omitempty"`
-	Status                   *string                        `json:"status,omitempty"`
-	TargetUrl                *string                        `json:"targetUrl,omitempty"`
-	ThinkTimeMaxMs           *int32                         `json:"thinkTimeMaxMs,omitempty"`
-	ThinkTimeMinMs           *int32                         `json:"thinkTimeMinMs,omitempty"`
-	Thresholds               *[]RunThreshold                `json:"thresholds,omitempty"`
-	VariablesSetIds          *[]int64                       `json:"variablesSetIds,omitempty"`
+	AutoAlertCooldownMinutes *int32       `json:"autoAlertCooldownMinutes,omitempty"`
+	AutoAlertEnabled         *bool        `json:"autoAlertEnabled,omitempty"`
+	AutoAlertMinSeverity     *string      `json:"autoAlertMinSeverity,omitempty"`
+	AutoAlertRecipients      *[]string    `json:"autoAlertRecipients,omitempty"`
+	CallbackSecret           *string      `json:"callbackSecret,omitempty"`
+	CallbackUrl              *string      `json:"callbackUrl,omitempty"`
+	Checks                   *[]CheckRule `json:"checks,omitempty"`
+	CleanupScript            *string      `json:"cleanupScript,omitempty"`
+	CreatedAt                *time.Time   `json:"createdAt,omitempty"`
+	Duration                 *int32       `json:"duration,omitempty"`
+	HttpMethod               *string      `json:"httpMethod,omitempty"`
+
+	// HttpOptions HTTP client options for the profile's requests. Omit a field for the default.
+	HttpOptions       *HttpOptions                   `json:"httpOptions,omitempty"`
+	Id                *int64                         `json:"id,omitempty"`
+	InitScript        *string                        `json:"initScript,omitempty"`
+	InterpolationMode *string                        `json:"interpolationMode,omitempty"`
+	LoadModel         *string                        `json:"loadModel,omitempty"`
+	Loop              *bool                          `json:"loop,omitempty"`
+	Name              *string                        `json:"name,omitempty"`
+	Points            *[]TrafficProfilePointResponse `json:"points,omitempty"`
+	ReadinessUrl      *string                        `json:"readinessUrl,omitempty"`
+	Region            *string                        `json:"region,omitempty"`
+	RequestBody       *string                        `json:"requestBody,omitempty"`
+	RequestHeaders    *string                        `json:"requestHeaders,omitempty"`
+	ResponseScript    *string                        `json:"responseScript,omitempty"`
+	Schedule          *ScheduledRunResponse          `json:"schedule,omitempty"`
+	Status            *string                        `json:"status,omitempty"`
+	TargetUrl         *string                        `json:"targetUrl,omitempty"`
+	ThinkTimeMaxMs    *int32                         `json:"thinkTimeMaxMs,omitempty"`
+	ThinkTimeMinMs    *int32                         `json:"thinkTimeMinMs,omitempty"`
+	Thresholds        *[]RunThreshold                `json:"thresholds,omitempty"`
+	VariablesSetIds   *[]int64                       `json:"variablesSetIds,omitempty"`
 }
 
 // ApiRunStartRequest Optional per-run settings. The whole body may be omitted.
@@ -916,6 +922,15 @@ type HistoryProfileOption struct {
 
 	// Name Profile name as of its most recent run.
 	Name *string `json:"name,omitempty"`
+}
+
+// HttpOptions HTTP client options for the profile's requests. Omit a field for the default.
+type HttpOptions struct {
+	// MaxRedirects Redirects (301, 302, 303, 307, 308) to follow per request (0-10). Default 0: a redirect is the response. Every hop is a request: it counts toward load on the target and toward your quota. A hop to a domain you haven't verified isn't followed.
+	MaxRedirects *int32 `json:"maxRedirects,omitempty"`
+
+	// TimeoutMs Time each request may take, in ms (100-60000), from sending it until its body has arrived, redirects included. Default 5000.
+	TimeoutMs *int32 `json:"timeoutMs,omitempty"`
 }
 
 // ImportTrafficProfileResponse defines model for ImportTrafficProfileResponse.

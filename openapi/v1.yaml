@@ -110,7 +110,7 @@ paths:
 
         Name uniqueness is NOT enforced server-side: PUT will happily produce a duplicate-named pair under the same user. Subsequent name-keyed operations (POST `/profiles` upsert) would then resolve to the most-recently-created duplicate, which is rarely what the caller wanted. Clients that care about uniqueness (e.g. the MCP server's `tm_update_profile`) should pre-flight a `GET /profiles` and reject renames that would collide.
 
-        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds` and `checks` keep their stored values when omitted; every other field is replaced from the body.
+        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds`, `checks` and `httpOptions` keep their stored values when omitted; every other field is replaced from the body.
       operationId: updateProfile
       parameters:
       - name: id
@@ -392,7 +392,7 @@ paths:
 
         If the request body includes a `schedule` block, a `ScheduledRun` is created or replaced in the same logical transaction.
 
-        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds` and `checks` keep their stored values when omitted (null); every other field is replaced from the body.
+        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds`, `checks` and `httpOptions` keep their stored values when omitted (null); every other field is replaced from the body.
       operationId: createProfile
       requestBody:
         content:
@@ -1753,6 +1753,8 @@ components:
             \ checks; `[]` removes them."
           items:
             $ref: "#/components/schemas/CheckRule"
+        httpOptions:
+          $ref: "#/components/schemas/HttpOptions"
         schedule:
           $ref: "#/components/schemas/ScheduleBlock"
       description: "Create or update payload for a traffic profile. The `points` array\
@@ -1825,6 +1827,29 @@ components:
         \ failed. A response that never came back fails every check on its step; a\
         \ request that was never sent (shed, unverified domain, chain limit) is not\
         \ counted."
+    HttpOptions:
+      type: object
+      properties:
+        timeoutMs:
+          maximum: 60000
+          minimum: 100
+          type: integer
+          description: "Time each request may take, in ms (100-60000), from sending\
+            \ it until its body has arrived, redirects included. Default 5000."
+          format: int32
+          example: 10000
+        maxRedirects:
+          maximum: 10
+          minimum: 0
+          type: integer
+          description: "Redirects (301, 302, 303, 307, 308) to follow per request\
+            \ (0-10). Default 0: a redirect is the response. Every hop is a request:\
+            \ it counts toward load on the target and toward your quota. A hop to\
+            \ a domain you haven't verified isn't followed."
+          format: int32
+          example: 5
+      description: HTTP client options for the profile's requests. Omit a field for
+        the default.
     RunThreshold:
       type: object
       properties:
@@ -2009,6 +2034,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CheckRule"
+        httpOptions:
+          $ref: "#/components/schemas/HttpOptions"
         createdAt:
           type: string
           format: date-time
