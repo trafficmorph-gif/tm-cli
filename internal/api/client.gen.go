@@ -254,6 +254,42 @@ func (e CreateVariablesSetRequestMode) Valid() bool {
 	}
 }
 
+// Defines values for HttpAuthInfoType.
+const (
+	HttpAuthInfoTypeBasic  HttpAuthInfoType = "basic"
+	HttpAuthInfoTypeDigest HttpAuthInfoType = "digest"
+)
+
+// Valid indicates whether the value is a known member of the HttpAuthInfoType enum.
+func (e HttpAuthInfoType) Valid() bool {
+	switch e {
+	case HttpAuthInfoTypeBasic:
+		return true
+	case HttpAuthInfoTypeDigest:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HttpAuthRequestType.
+const (
+	HttpAuthRequestTypeBasic  HttpAuthRequestType = "basic"
+	HttpAuthRequestTypeDigest HttpAuthRequestType = "digest"
+)
+
+// Valid indicates whether the value is a known member of the HttpAuthRequestType enum.
+func (e HttpAuthRequestType) Valid() bool {
+	switch e {
+	case HttpAuthRequestTypeBasic:
+		return true
+	case HttpAuthRequestTypeDigest:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MetricsExportConfigTemporality.
 const (
 	MetricsExportConfigTemporalityCUMULATIVE MetricsExportConfigTemporality = "CUMULATIVE"
@@ -604,7 +640,10 @@ type ApiProfileResponse struct {
 	ClientCertificate *ClientCertificateInfo `json:"clientCertificate,omitempty"`
 	CreatedAt         *time.Time             `json:"createdAt,omitempty"`
 	Duration          *int32                 `json:"duration,omitempty"`
-	HttpMethod        *string                `json:"httpMethod,omitempty"`
+
+	// HttpAuth The profile's HTTP auth: its type only, never the credentials.
+	HttpAuth   *HttpAuthInfo `json:"httpAuth,omitempty"`
+	HttpMethod *string       `json:"httpMethod,omitempty"`
 
 	// HttpOptions HTTP client options for the profile's requests. Omit a field for the default.
 	HttpOptions       *HttpOptions                   `json:"httpOptions,omitempty"`
@@ -958,6 +997,30 @@ type HistoryProfileOption struct {
 	// Name Profile name as of its most recent run.
 	Name *string `json:"name,omitempty"`
 }
+
+// HttpAuthInfo The profile's HTTP auth: its type only, never the credentials.
+type HttpAuthInfo struct {
+	// Type `basic` or `digest`.
+	Type *HttpAuthInfoType `json:"type,omitempty"`
+}
+
+// HttpAuthInfoType `basic` or `digest`.
+type HttpAuthInfoType string
+
+// HttpAuthRequest Credentials the profile's requests answer HTTP authentication with. Stored encrypted; only the type is ever returned.
+type HttpAuthRequest struct {
+	// Password The password; may be empty.
+	Password string `json:"password"`
+
+	// Type `basic` sends the credentials on every request to the target. `digest` answers the server's challenge (RFC 7616: MD5, SHA-256 or SHA-512-256, qop `auth` or `auth-int`); the first request to each host takes an extra round trip to learn it.
+	Type HttpAuthRequestType `json:"type"`
+
+	// Username The username. A Basic username can't contain `:`.
+	Username string `json:"username"`
+}
+
+// HttpAuthRequestType `basic` sends the credentials on every request to the target. `digest` answers the server's challenge (RFC 7616: MD5, SHA-256 or SHA-512-256, qop `auth` or `auth-int`); the first request to each host takes an extra round trip to learn it.
+type HttpAuthRequestType string
 
 // HttpOptions HTTP client options for the profile's requests. Omit a field for the default.
 type HttpOptions struct {
@@ -1384,6 +1447,9 @@ type ReplaceChecksJSONRequestBody = UpdateChecksRequest
 // SetClientCertificateJSONRequestBody defines body for SetClientCertificate for application/json ContentType.
 type SetClientCertificateJSONRequestBody = ClientCertificateRequest
 
+// SetHttpAuthJSONRequestBody defines body for SetHttpAuth for application/json ContentType.
+type SetHttpAuthJSONRequestBody = HttpAuthRequest
+
 // StartRunJSONRequestBody defines body for StartRun for application/json ContentType.
 type StartRunJSONRequestBody = ApiRunStartRequest
 
@@ -1582,6 +1648,14 @@ type ClientInterface interface {
 
 	// ExportProfile request
 	ExportProfile(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveHttpAuth request
+	RemoveHttpAuth(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetHttpAuthWithBody request with any body
+	SetHttpAuthWithBody(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SetHttpAuth(ctx context.Context, id int64, body SetHttpAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// Pause request
 	Pause(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2109,6 +2183,42 @@ func (c *Client) SetClientCertificate(ctx context.Context, id int64, body SetCli
 
 func (c *Client) ExportProfile(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewExportProfileRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RemoveHttpAuth(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveHttpAuthRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetHttpAuthWithBody(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetHttpAuthRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetHttpAuth(ctx context.Context, id int64, body SetHttpAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetHttpAuthRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3612,6 +3722,87 @@ func NewExportProfileRequest(server string, id int64) (*http.Request, error) {
 	return req, nil
 }
 
+// NewRemoveHttpAuthRequest generates requests for RemoveHttpAuth
+func NewRemoveHttpAuthRequest(server string, id int64) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/%s/http-auth", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetHttpAuthRequest calls the generic SetHttpAuth builder with application/json body
+func NewSetHttpAuthRequest(server string, id int64, body SetHttpAuthJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetHttpAuthRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewSetHttpAuthRequestWithBody generates requests for SetHttpAuth with any type of body
+func NewSetHttpAuthRequestWithBody(server string, id int64, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/%s/http-auth", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewPauseRequest generates requests for Pause
 func NewPauseRequest(server string, id int64) (*http.Request, error) {
 	var err error
@@ -4319,6 +4510,14 @@ type ClientWithResponsesInterface interface {
 
 	// ExportProfileWithResponse request
 	ExportProfileWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*ExportProfileResponse, error)
+
+	// RemoveHttpAuthWithResponse request
+	RemoveHttpAuthWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*RemoveHttpAuthResponse, error)
+
+	// SetHttpAuthWithBodyWithResponse request with any body
+	SetHttpAuthWithBodyWithResponse(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetHttpAuthResponse, error)
+
+	SetHttpAuthWithResponse(ctx context.Context, id int64, body SetHttpAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*SetHttpAuthResponse, error)
 
 	// PauseWithResponse request
 	PauseWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*PauseResponse, error)
@@ -5276,6 +5475,64 @@ func (r ExportProfileResponse) ContentType() string {
 	return ""
 }
 
+type RemoveHttpAuthResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveHttpAuthResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveHttpAuthResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveHttpAuthResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetHttpAuthResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r SetHttpAuthResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetHttpAuthResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetHttpAuthResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type PauseResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -6062,6 +6319,32 @@ func (c *ClientWithResponses) ExportProfileWithResponse(ctx context.Context, id 
 	return ParseExportProfileResponse(rsp)
 }
 
+// RemoveHttpAuthWithResponse request returning *RemoveHttpAuthResponse
+func (c *ClientWithResponses) RemoveHttpAuthWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*RemoveHttpAuthResponse, error) {
+	rsp, err := c.RemoveHttpAuth(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveHttpAuthResponse(rsp)
+}
+
+// SetHttpAuthWithBodyWithResponse request with arbitrary body returning *SetHttpAuthResponse
+func (c *ClientWithResponses) SetHttpAuthWithBodyWithResponse(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetHttpAuthResponse, error) {
+	rsp, err := c.SetHttpAuthWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetHttpAuthResponse(rsp)
+}
+
+func (c *ClientWithResponses) SetHttpAuthWithResponse(ctx context.Context, id int64, body SetHttpAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*SetHttpAuthResponse, error) {
+	rsp, err := c.SetHttpAuth(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetHttpAuthResponse(rsp)
+}
+
 // PauseWithResponse request returning *PauseResponse
 func (c *ClientWithResponses) PauseWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*PauseResponse, error) {
 	rsp, err := c.Pause(ctx, id, reqEditors...)
@@ -6738,6 +7021,38 @@ func ParseExportProfileResponse(rsp *http.Response) (*ExportProfileResponse, err
 		}
 		response.JSON200 = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseRemoveHttpAuthResponse parses an HTTP response from a RemoveHttpAuthWithResponse call
+func ParseRemoveHttpAuthResponse(rsp *http.Response) (*RemoveHttpAuthResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveHttpAuthResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseSetHttpAuthResponse parses an HTTP response from a SetHttpAuthWithResponse call
+func ParseSetHttpAuthResponse(rsp *http.Response) (*SetHttpAuthResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetHttpAuthResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
 	}
 
 	return response, nil

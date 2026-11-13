@@ -209,6 +209,69 @@ paths:
                 type: object
                 additionalProperties:
                   type: object
+  /api/v1/profiles/{id}/http-auth:
+    put:
+      tags:
+      - Profiles
+      summary: Set a profile's HTTP auth
+      description: |-
+        Stores the credentials the profile's requests answer HTTP authentication with, replacing any. `basic` sends them on every request; `digest` answers the server's challenge, learned from its first 401 on each host (that round trip counts as a request).
+
+        They go only to the profile's target host (each host its variables can pick), never to other hosts a redirect or a follow-up reaches, and over plain http only when the target is http. A profile can't have both HTTP auth and its own `Authorization` header.
+
+        Stored encrypted and never returned: the response and the profile's `httpAuth` give the type only. Runs on a remote region send them to its agents once, when the run starts, and only over `wss://` or to agents on a private network.
+      operationId: setHttpAuth
+      parameters:
+      - name: id
+        in: path
+        description: Profile id.
+        required: true
+        schema:
+          type: integer
+          format: int64
+        example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HttpAuthRequest"
+        required: true
+      responses:
+        "200":
+          description: The type now stored.
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/HttpAuthInfo"
+        "400":
+          description: "Profile not found or not owned by this user, it has an `Authorization`\
+            \ header, or the credentials can't be sent, e.g. `{\"error\": \"A Basic\
+            \ auth username can't contain ':'\"}`."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/HttpAuthInfo"
+    delete:
+      tags:
+      - Profiles
+      summary: Remove a profile's HTTP auth
+      description: Deletes the profile's HTTP auth credentials. Its runs then send
+        none.
+      operationId: removeHttpAuth
+      parameters:
+      - name: id
+        in: path
+        description: Profile id.
+        required: true
+        schema:
+          type: integer
+          format: int64
+        example: 42
+      responses:
+        "204":
+          description: "Removed, or there were none."
+        "400":
+          description: Profile not found or not owned by this user.
   /api/v1/profiles/{id}/client-certificate:
     put:
       tags:
@@ -991,6 +1054,13 @@ paths:
               $ref: "#/components/schemas/CaptureAnalyseRemoteRequest"
         required: true
       responses:
+        "200":
+          description: Analysis complete; response carries one group per detected
+            endpoint.
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureAnalysisResponse"
         "429":
           description: "Analysed from this source too recently. Body: `{\"error\"\
             :\"Too many analyse stream requests for this source. Try again in N seconds.\"\
@@ -1001,13 +1071,6 @@ paths:
               style: simple
               schema:
                 type: integer
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureAnalysisResponse"
-        "200":
-          description: Analysis complete; response carries one group per detected
-            endpoint.
           content:
             '*/*':
               schema:
@@ -1264,13 +1327,6 @@ paths:
           format: int64
         example: 42
       responses:
-        "200":
-          description: The portable document.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
         "400":
           description: "Profile not found or not owned by this user. Body: `{\"error\"\
             :\"Profile not found\"}`."
@@ -1280,6 +1336,13 @@ paths:
                 type: object
                 additionalProperties:
                   type: object
+        "200":
+          description: The portable document.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
   /api/v1/history:
     get:
       tags:
@@ -1552,6 +1615,21 @@ paths:
           format: int32
           default: 100
       responses:
+        "429":
+          description: "Listed this source too recently. Body: `{\"error\":\"Too many\
+            \ list files requests for this source. Try again in N seconds.\"}`."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaptureSourceFile"
         "200":
           description: "Matching files, newest first; may be empty."
           content:
@@ -1565,21 +1643,6 @@ paths:
             Capture source not found\"}`), or the remote listing failed (`{\"error\"\
             :\"Failed to list files: <reason>\"}`, e.g. authentication failure, unreachable\
             \ host, missing directory or bucket)."
-          content:
-            '*/*':
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/CaptureSourceFile"
-        "429":
-          description: "Listed this source too recently. Body: `{\"error\":\"Too many\
-            \ list files requests for this source. Try again in N seconds.\"}`."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              style: simple
-              schema:
-                type: integer
           content:
             '*/*':
               schema:
@@ -2106,6 +2169,8 @@ components:
           $ref: "#/components/schemas/HttpOptions"
         clientCertificate:
           $ref: "#/components/schemas/ClientCertificateInfo"
+        httpAuth:
+          $ref: "#/components/schemas/HttpAuthInfo"
         createdAt:
           type: string
           format: date-time
@@ -2144,6 +2209,16 @@ components:
             description: "Why it might not work, e.g. it has expired; empty when none."
       description: "The profile's client certificate for mutual TLS: which one it\
         \ is, never the key."
+    HttpAuthInfo:
+      type: object
+      properties:
+        type:
+          type: string
+          description: '`basic` or `digest`.'
+          enum:
+          - basic
+          - digest
+      description: "The profile's HTTP auth: its type only, never the credentials."
     ScheduledRunResponse:
       type: object
       properties:
@@ -2201,6 +2276,35 @@ components:
             \ rather than read as `[]`."
           items:
             $ref: "#/components/schemas/RunThreshold"
+    HttpAuthRequest:
+      required:
+      - password
+      - type
+      - username
+      type: object
+      properties:
+        type:
+          type: string
+          description: "`basic` sends the credentials on every request to the target.\
+            \ `digest` answers the server's challenge (RFC 7616: MD5, SHA-256 or SHA-512-256,\
+            \ qop `auth` or `auth-int`); the first request to each host takes an extra\
+            \ round trip to learn it."
+          enum:
+          - basic
+          - digest
+        username:
+          maxLength: 256
+          minLength: 0
+          type: string
+          description: The username. A Basic username can't contain `:`.
+        password:
+          maxLength: 1024
+          minLength: 0
+          type: string
+          description: The password; may be empty.
+          format: password
+      description: Credentials the profile's requests answer HTTP authentication with.
+        Stored encrypted; only the type is ever returned.
     ClientCertificateRequest:
       type: object
       properties:
