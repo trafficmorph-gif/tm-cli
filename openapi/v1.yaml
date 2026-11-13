@@ -209,6 +209,68 @@ paths:
                 type: object
                 additionalProperties:
                   type: object
+  /api/v1/profiles/{id}/client-certificate:
+    put:
+      tags:
+      - Profiles
+      summary: Set a profile's client certificate
+      description: |-
+        Stores the certificate the profile's requests present to servers that ask for one (mutual TLS), replacing any. Send `certificatePem` (the certificate, optionally followed by its intermediates) and `privateKeyPem` (unencrypted PKCS#8), or `pkcs12Base64` and `password`. The key is stored encrypted and never returned: the response and the profile's `clientCertificate` say which certificate it is.
+
+        Runs on a remote region send the certificate to its agents once, when the run starts, and only over `wss://` or to agents on a private network. A run in progress keeps the certificate it started with.
+      operationId: setClientCertificate
+      parameters:
+      - name: id
+        in: path
+        description: Profile id.
+        required: true
+        schema:
+          type: integer
+          format: int64
+        example: 42
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientCertificateRequest"
+        required: true
+      responses:
+        "200":
+          description: "Which certificate is now stored, with `warnings` such as an\
+            \ expiry date in the past."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ClientCertificateInfo"
+        "400":
+          description: "Profile not found or not owned by this user, or the certificate\
+            \ can't be used, e.g. `{\"error\": \"The private key doesn't belong to\
+            \ the certificate ...\"}`."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ClientCertificateInfo"
+    delete:
+      tags:
+      - Profiles
+      summary: Remove a profile's client certificate
+      description: Deletes the profile's client certificate. Its runs then present
+        none.
+      operationId: removeClientCertificate
+      parameters:
+      - name: id
+        in: path
+        description: Profile id.
+        required: true
+        schema:
+          type: integer
+          format: int64
+        example: 42
+      responses:
+        "204":
+          description: "Removed, or there was none."
+        "400":
+          description: Profile not found or not owned by this user.
   /api/v1/profiles/{id}/checks:
     put:
       tags:
@@ -929,6 +991,20 @@ paths:
               $ref: "#/components/schemas/CaptureAnalyseRemoteRequest"
         required: true
       responses:
+        "429":
+          description: "Analysed from this source too recently. Body: `{\"error\"\
+            :\"Too many analyse stream requests for this source. Try again in N seconds.\"\
+            }`."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureAnalysisResponse"
         "200":
           description: Analysis complete; response carries one group per detected
             endpoint.
@@ -943,20 +1019,6 @@ paths:
             }`, e.g. missing file, path outside the source's root, authentication\
             \ failure, file over the size cap); or the capture failed to parse. Body:\
             \ `{\"error\":\"<reason>\"}`."
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureAnalysisResponse"
-        "429":
-          description: "Analysed from this source too recently. Body: `{\"error\"\
-            :\"Too many analyse stream requests for this source. Try again in N seconds.\"\
-            }`."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              style: simple
-              schema:
-                type: integer
           content:
             '*/*':
               schema:
@@ -1848,6 +1910,12 @@ components:
             \ a domain you haven't verified isn't followed."
           format: int32
           example: 5
+        insecureSkipTlsVerify:
+          type: boolean
+          description: "Accept any server certificate and host name, as k6's insecureSkipTLSVerify\
+            \ does: for targets with self-signed or internal certificates. Traffic\
+            \ is still encrypted, but anyone in between could read or change it. Default\
+            \ false."
       description: HTTP client options for the profile's requests. Omit a field for
         the default.
     RunThreshold:
@@ -2036,6 +2104,8 @@ components:
             $ref: "#/components/schemas/CheckRule"
         httpOptions:
           $ref: "#/components/schemas/HttpOptions"
+        clientCertificate:
+          $ref: "#/components/schemas/ClientCertificateInfo"
         createdAt:
           type: string
           format: date-time
@@ -2047,6 +2117,33 @@ components:
         \ present) + the current run status (`idle` / `running` / `paused`). Returned\
         \ from create / get / update calls so the client never needs follow-up roundtrips\
         \ to fetch related state."
+    ClientCertificateInfo:
+      type: object
+      properties:
+        subject:
+          type: string
+          description: "Subject of the certificate, e.g. `CN=load-test,O=Example`."
+        issuer:
+          type: string
+          description: Issuer of the certificate.
+        notBefore:
+          type: string
+          format: date-time
+        notAfter:
+          type: string
+          format: date-time
+        sha256:
+          type: string
+          description: "SHA-256 fingerprint of the certificate, lower-case hex, as\
+            \ `openssl x509 -noout -fingerprint -sha256` shows it (without the colons)."
+        warnings:
+          type: array
+          description: "Why it might not work, e.g. it has expired; empty when none."
+          items:
+            type: string
+            description: "Why it might not work, e.g. it has expired; empty when none."
+      description: "The profile's client certificate for mutual TLS: which one it\
+        \ is, never the key."
     ScheduledRunResponse:
       type: object
       properties:
@@ -2104,6 +2201,36 @@ components:
             \ rather than read as `[]`."
           items:
             $ref: "#/components/schemas/RunThreshold"
+    ClientCertificateRequest:
+      type: object
+      properties:
+        certificatePem:
+          maxLength: 64000
+          minLength: 0
+          type: string
+          description: "The certificate in PEM, optionally followed by its intermediate\
+            \ CAs."
+        privateKeyPem:
+          maxLength: 64000
+          minLength: 0
+          type: string
+          description: "The private key in PEM, unencrypted PKCS#8 (`-----BEGIN PRIVATE\
+            \ KEY-----`). Convert an older RSA or EC key with `openssl pkcs8 -topk8\
+            \ -nocrypt -in key.pem`."
+        pkcs12Base64:
+          maxLength: 128000
+          minLength: 0
+          type: string
+          description: "A PKCS#12 file (.p12, .pfx) in base64, holding the key and\
+            \ its certificate."
+        password:
+          maxLength: 1024
+          minLength: 0
+          type: string
+          description: "The PKCS#12 file's password. Used to open it, never stored."
+      description: "A client certificate to present to servers that ask for one. Send\
+        \ either `certificatePem` and `privateKeyPem`, or `pkcs12Base64` and `password`.\
+        \ Stored encrypted; the key is never returned."
     UpdateChecksRequest:
       required:
       - checks

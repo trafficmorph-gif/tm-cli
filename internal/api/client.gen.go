@@ -599,9 +599,12 @@ type ApiProfileResponse struct {
 	CallbackUrl              *string      `json:"callbackUrl,omitempty"`
 	Checks                   *[]CheckRule `json:"checks,omitempty"`
 	CleanupScript            *string      `json:"cleanupScript,omitempty"`
-	CreatedAt                *time.Time   `json:"createdAt,omitempty"`
-	Duration                 *int32       `json:"duration,omitempty"`
-	HttpMethod               *string      `json:"httpMethod,omitempty"`
+
+	// ClientCertificate The profile's client certificate for mutual TLS: which one it is, never the key.
+	ClientCertificate *ClientCertificateInfo `json:"clientCertificate,omitempty"`
+	CreatedAt         *time.Time             `json:"createdAt,omitempty"`
+	Duration          *int32                 `json:"duration,omitempty"`
+	HttpMethod        *string                `json:"httpMethod,omitempty"`
 
 	// HttpOptions HTTP client options for the profile's requests. Omit a field for the default.
 	HttpOptions       *HttpOptions                   `json:"httpOptions,omitempty"`
@@ -853,6 +856,38 @@ type CheckRule struct {
 // CheckRuleType What to check. `status`: the status matches one of `values` (`200`, `2xx`, `301-302`). `latency`: the response arrived within `maxMs`. `bodyContains`, `bodyNotContains`: the body contains, or doesn't contain, `text`. `json`: the body is JSON with a value at `path` (`data.items[0].id`), equal to `equals` when given. `header`: the response has `header`, equal to `equals` or containing `contains` when given. Body checks read at most 1 MiB of body locally and 64 KiB on remote agents; a larger body fails them.
 type CheckRuleType string
 
+// ClientCertificateInfo The profile's client certificate for mutual TLS: which one it is, never the key.
+type ClientCertificateInfo struct {
+	// Issuer Issuer of the certificate.
+	Issuer    *string    `json:"issuer,omitempty"`
+	NotAfter  *time.Time `json:"notAfter,omitempty"`
+	NotBefore *time.Time `json:"notBefore,omitempty"`
+
+	// Sha256 SHA-256 fingerprint of the certificate, lower-case hex, as `openssl x509 -noout -fingerprint -sha256` shows it (without the colons).
+	Sha256 *string `json:"sha256,omitempty"`
+
+	// Subject Subject of the certificate, e.g. `CN=load-test,O=Example`.
+	Subject *string `json:"subject,omitempty"`
+
+	// Warnings Why it might not work, e.g. it has expired; empty when none.
+	Warnings *[]string `json:"warnings,omitempty"`
+}
+
+// ClientCertificateRequest A client certificate to present to servers that ask for one. Send either `certificatePem` and `privateKeyPem`, or `pkcs12Base64` and `password`. Stored encrypted; the key is never returned.
+type ClientCertificateRequest struct {
+	// CertificatePem The certificate in PEM, optionally followed by its intermediate CAs.
+	CertificatePem *string `json:"certificatePem,omitempty"`
+
+	// Password The PKCS#12 file's password. Used to open it, never stored.
+	Password *string `json:"password,omitempty"`
+
+	// Pkcs12Base64 A PKCS#12 file (.p12, .pfx) in base64, holding the key and its certificate.
+	Pkcs12Base64 *string `json:"pkcs12Base64,omitempty"`
+
+	// PrivateKeyPem The private key in PEM, unencrypted PKCS#8 (`-----BEGIN PRIVATE KEY-----`). Convert an older RSA or EC key with `openssl pkcs8 -topk8 -nocrypt -in key.pem`.
+	PrivateKeyPem *string `json:"privateKeyPem,omitempty"`
+}
+
 // CountComparison defines model for CountComparison.
 type CountComparison struct {
 	Bootstrap *BootstrapResult `json:"bootstrap,omitempty"`
@@ -926,6 +961,9 @@ type HistoryProfileOption struct {
 
 // HttpOptions HTTP client options for the profile's requests. Omit a field for the default.
 type HttpOptions struct {
+	// InsecureSkipTlsVerify Accept any server certificate and host name, as k6's insecureSkipTLSVerify does: for targets with self-signed or internal certificates. Traffic is still encrypted, but anyone in between could read or change it. Default false.
+	InsecureSkipTlsVerify *bool `json:"insecureSkipTlsVerify,omitempty"`
+
 	// MaxRedirects Redirects (301, 302, 303, 307, 308) to follow per request (0-10). Default 0: a redirect is the response. Every hop is a request: it counts toward load on the target and toward your quota. A hop to a domain you haven't verified isn't followed.
 	MaxRedirects *int32 `json:"maxRedirects,omitempty"`
 
@@ -1343,6 +1381,9 @@ type UpdateProfileJSONRequestBody = ApiProfileRequest
 // ReplaceChecksJSONRequestBody defines body for ReplaceChecks for application/json ContentType.
 type ReplaceChecksJSONRequestBody = UpdateChecksRequest
 
+// SetClientCertificateJSONRequestBody defines body for SetClientCertificate for application/json ContentType.
+type SetClientCertificateJSONRequestBody = ClientCertificateRequest
+
 // StartRunJSONRequestBody defines body for StartRun for application/json ContentType.
 type StartRunJSONRequestBody = ApiRunStartRequest
 
@@ -1530,6 +1571,14 @@ type ClientInterface interface {
 	ReplaceChecksWithBody(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	ReplaceChecks(ctx context.Context, id int64, body ReplaceChecksJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveClientCertificate request
+	RemoveClientCertificate(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetClientCertificateWithBody request with any body
+	SetClientCertificateWithBody(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	SetClientCertificate(ctx context.Context, id int64, body SetClientCertificateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ExportProfile request
 	ExportProfile(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2012,6 +2061,42 @@ func (c *Client) ReplaceChecksWithBody(ctx context.Context, id int64, contentTyp
 
 func (c *Client) ReplaceChecks(ctx context.Context, id int64, body ReplaceChecksJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReplaceChecksRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) RemoveClientCertificate(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveClientCertificateRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetClientCertificateWithBody(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetClientCertificateRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) SetClientCertificate(ctx context.Context, id int64, body SetClientCertificateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetClientCertificateRequest(c.Server, id, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3412,6 +3497,87 @@ func NewReplaceChecksRequestWithBody(server string, id int64, contentType string
 	return req, nil
 }
 
+// NewRemoveClientCertificateRequest generates requests for RemoveClientCertificate
+func NewRemoveClientCertificateRequest(server string, id int64) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/%s/client-certificate", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetClientCertificateRequest calls the generic SetClientCertificate builder with application/json body
+func NewSetClientCertificateRequest(server string, id int64, body SetClientCertificateJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetClientCertificateRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewSetClientCertificateRequestWithBody generates requests for SetClientCertificate with any type of body
+func NewSetClientCertificateRequestWithBody(server string, id int64, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/%s/client-certificate", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewExportProfileRequest generates requests for ExportProfile
 func NewExportProfileRequest(server string, id int64) (*http.Request, error) {
 	var err error
@@ -4142,6 +4308,14 @@ type ClientWithResponsesInterface interface {
 	ReplaceChecksWithBodyWithResponse(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplaceChecksResponse, error)
 
 	ReplaceChecksWithResponse(ctx context.Context, id int64, body ReplaceChecksJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplaceChecksResponse, error)
+
+	// RemoveClientCertificateWithResponse request
+	RemoveClientCertificateWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*RemoveClientCertificateResponse, error)
+
+	// SetClientCertificateWithBodyWithResponse request with any body
+	SetClientCertificateWithBodyWithResponse(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetClientCertificateResponse, error)
+
+	SetClientCertificateWithResponse(ctx context.Context, id int64, body SetClientCertificateJSONRequestBody, reqEditors ...RequestEditorFn) (*SetClientCertificateResponse, error)
 
 	// ExportProfileWithResponse request
 	ExportProfileWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*ExportProfileResponse, error)
@@ -5014,6 +5188,64 @@ func (r ReplaceChecksResponse) ContentType() string {
 	return ""
 }
 
+type RemoveClientCertificateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveClientCertificateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveClientCertificateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveClientCertificateResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetClientCertificateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r SetClientCertificateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetClientCertificateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetClientCertificateResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ExportProfileResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5795,6 +6027,32 @@ func (c *ClientWithResponses) ReplaceChecksWithResponse(ctx context.Context, id 
 	return ParseReplaceChecksResponse(rsp)
 }
 
+// RemoveClientCertificateWithResponse request returning *RemoveClientCertificateResponse
+func (c *ClientWithResponses) RemoveClientCertificateWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*RemoveClientCertificateResponse, error) {
+	rsp, err := c.RemoveClientCertificate(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveClientCertificateResponse(rsp)
+}
+
+// SetClientCertificateWithBodyWithResponse request with arbitrary body returning *SetClientCertificateResponse
+func (c *ClientWithResponses) SetClientCertificateWithBodyWithResponse(ctx context.Context, id int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetClientCertificateResponse, error) {
+	rsp, err := c.SetClientCertificateWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetClientCertificateResponse(rsp)
+}
+
+func (c *ClientWithResponses) SetClientCertificateWithResponse(ctx context.Context, id int64, body SetClientCertificateJSONRequestBody, reqEditors ...RequestEditorFn) (*SetClientCertificateResponse, error) {
+	rsp, err := c.SetClientCertificate(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetClientCertificateResponse(rsp)
+}
+
 // ExportProfileWithResponse request returning *ExportProfileResponse
 func (c *ClientWithResponses) ExportProfileWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*ExportProfileResponse, error) {
 	rsp, err := c.ExportProfile(ctx, id, reqEditors...)
@@ -6420,6 +6678,38 @@ func ParseReplaceChecksResponse(rsp *http.Response) (*ReplaceChecksResponse, err
 	}
 
 	response := &ReplaceChecksResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseRemoveClientCertificateResponse parses an HTTP response from a RemoveClientCertificateWithResponse call
+func ParseRemoveClientCertificateResponse(rsp *http.Response) (*RemoveClientCertificateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveClientCertificateResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseSetClientCertificateResponse parses an HTTP response from a SetClientCertificateWithResponse call
+func ParseSetClientCertificateResponse(rsp *http.Response) (*SetClientCertificateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetClientCertificateResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
