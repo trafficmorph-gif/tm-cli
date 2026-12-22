@@ -1085,6 +1085,9 @@ type HttpAuthRequestType string
 
 // HttpOptions HTTP client options for the profile's requests. Omit a field for the default.
 type HttpOptions struct {
+	// Hosts DNS overrides, like curl's --resolve: host name to the IPv4 or IPv6 address its connections go to instead of what DNS says, for every request of the run (redirect hops and follow-ups too). Host, SNI and the certificate check keep the name. Up to 10. Each host must be a verified domain, and the server at the address must serve that domain's verification file (`/.well-known/trafficmorph-verify.txt`), checked when a run starts.
+	Hosts *map[string]string `json:"hosts,omitempty"`
+
 	// InsecureSkipTlsVerify Accept any server certificate and host name, as k6's insecureSkipTLSVerify does: for targets with self-signed or internal certificates. Traffic is still encrypted, but anyone in between could read or change it. Default false.
 	InsecureSkipTlsVerify *bool `json:"insecureSkipTlsVerify,omitempty"`
 

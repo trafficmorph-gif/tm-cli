@@ -1436,13 +1436,6 @@ paths:
           format: int64
         example: 42
       responses:
-        "200":
-          description: The portable document.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
         "400":
           description: "Profile not found or not owned by this user. Body: `{\"error\"\
             :\"Profile not found\"}`."
@@ -1452,6 +1445,13 @@ paths:
                 type: object
                 additionalProperties:
                   type: object
+        "200":
+          description: The portable document.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
   /api/v1/history:
     get:
       tags:
@@ -1724,21 +1724,6 @@ paths:
           format: int32
           default: 100
       responses:
-        "429":
-          description: "Listed this source too recently. Body: `{\"error\":\"Too many\
-            \ list files requests for this source. Try again in N seconds.\"}`."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              style: simple
-              schema:
-                type: integer
-          content:
-            '*/*':
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/CaptureSourceFile"
         "200":
           description: "Matching files, newest first; may be empty."
           content:
@@ -1752,6 +1737,21 @@ paths:
             Capture source not found\"}`), or the remote listing failed (`{\"error\"\
             :\"Failed to list files: <reason>\"}`, e.g. authentication failure, unreachable\
             \ host, missing directory or bucket)."
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaptureSourceFile"
+        "429":
+          description: "Listed this source too recently. Body: `{\"error\":\"Too many\
+            \ list files requests for this source. Try again in N seconds.\"}`."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
           content:
             '*/*':
               schema:
@@ -2139,6 +2139,27 @@ components:
             \ does: for targets with self-signed or internal certificates. Traffic\
             \ is still encrypted, but anyone in between could read or change it. Default\
             \ false."
+        hosts:
+          type: object
+          additionalProperties:
+            type: string
+            description: "DNS overrides, like curl's --resolve: host name to the IPv4\
+              \ or IPv6 address its connections go to instead of what DNS says, for\
+              \ every request of the run (redirect hops and follow-ups too). Host,\
+              \ SNI and the certificate check keep the name. Up to 10. Each host must\
+              \ be a verified domain, and the server at the address must serve that\
+              \ domain's verification file (`/.well-known/trafficmorph-verify.txt`),\
+              \ checked when a run starts."
+            example: "{\"api.example.com\":\"203.0.113.10\"}"
+          description: "DNS overrides, like curl's --resolve: host name to the IPv4\
+            \ or IPv6 address its connections go to instead of what DNS says, for\
+            \ every request of the run (redirect hops and follow-ups too). Host, SNI\
+            \ and the certificate check keep the name. Up to 10. Each host must be\
+            \ a verified domain, and the server at the address must serve that domain's\
+            \ verification file (`/.well-known/trafficmorph-verify.txt`), checked\
+            \ when a run starts."
+          example:
+            api.example.com: 203.0.113.10
       description: HTTP client options for the profile's requests. Omit a field for
         the default.
     RunThreshold:
