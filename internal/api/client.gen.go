@@ -164,6 +164,27 @@ func (e ApiRunStatusResponseStatus) Valid() bool {
 	}
 }
 
+// Defines values for BodySpecMode.
+const (
+	File      BodySpecMode = "file"
+	Multipart BodySpecMode = "multipart"
+	Raw       BodySpecMode = "raw"
+)
+
+// Valid indicates whether the value is a known member of the BodySpecMode enum.
+func (e BodySpecMode) Valid() bool {
+	switch e {
+	case File:
+		return true
+	case Multipart:
+		return true
+	case Raw:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CaptureSourceResponseKind.
 const (
 	S3   CaptureSourceResponseKind = "S3"
@@ -574,7 +595,10 @@ type ApiProfileRequest struct {
 	AutoAlertEnabled         *bool     `json:"autoAlertEnabled,omitempty"`
 	AutoAlertMinSeverity     *string   `json:"autoAlertMinSeverity,omitempty"`
 	AutoAlertRecipients      *[]string `json:"autoAlertRecipients,omitempty"`
-	CallbackUrl              *string   `json:"callbackUrl,omitempty"`
+
+	// Body How the request body is built. Omit it, or `{"mode": "raw"}`, to send `payload` as is.
+	Body        *BodySpec `json:"body,omitempty"`
+	CallbackUrl *string   `json:"callbackUrl,omitempty"`
 
 	// Checks Response checks: assertions counted pass/fail on every response of a step (see `CheckRule`). Up to 20. Runs report pass rates live and in history, and a `checks` threshold gates on them. Null keeps the current checks; `[]` removes them.
 	Checks        *[]CheckRule `json:"checks,omitempty"`
@@ -627,19 +651,23 @@ type ApiProfileRequestLoadModel string
 
 // ApiProfileResponse Full profile view: stored configuration + attached schedule (when present) + the current run status (`idle` / `running` / `paused`). Returned from create / get / update calls so the client never needs follow-up roundtrips to fetch related state.
 type ApiProfileResponse struct {
-	AutoAlertCooldownMinutes *int32       `json:"autoAlertCooldownMinutes,omitempty"`
-	AutoAlertEnabled         *bool        `json:"autoAlertEnabled,omitempty"`
-	AutoAlertMinSeverity     *string      `json:"autoAlertMinSeverity,omitempty"`
-	AutoAlertRecipients      *[]string    `json:"autoAlertRecipients,omitempty"`
-	CallbackSecret           *string      `json:"callbackSecret,omitempty"`
-	CallbackUrl              *string      `json:"callbackUrl,omitempty"`
-	Checks                   *[]CheckRule `json:"checks,omitempty"`
-	CleanupScript            *string      `json:"cleanupScript,omitempty"`
+	AutoAlertCooldownMinutes *int32    `json:"autoAlertCooldownMinutes,omitempty"`
+	AutoAlertEnabled         *bool     `json:"autoAlertEnabled,omitempty"`
+	AutoAlertMinSeverity     *string   `json:"autoAlertMinSeverity,omitempty"`
+	AutoAlertRecipients      *[]string `json:"autoAlertRecipients,omitempty"`
+
+	// Body How the request body is built. Omit it, or `{"mode": "raw"}`, to send `payload` as is.
+	Body           *BodySpec    `json:"body,omitempty"`
+	CallbackSecret *string      `json:"callbackSecret,omitempty"`
+	CallbackUrl    *string      `json:"callbackUrl,omitempty"`
+	Checks         *[]CheckRule `json:"checks,omitempty"`
+	CleanupScript  *string      `json:"cleanupScript,omitempty"`
 
 	// ClientCertificate The profile's client certificate for mutual TLS: which one it is, never the key.
 	ClientCertificate *ClientCertificateInfo `json:"clientCertificate,omitempty"`
 	CreatedAt         *time.Time             `json:"createdAt,omitempty"`
 	Duration          *int32                 `json:"duration,omitempty"`
+	Files             *[]ProfileFileInfo     `json:"files,omitempty"`
 
 	// HttpAuth The profile's HTTP auth: its type only, never the credentials.
 	HttpAuth   *HttpAuthInfo `json:"httpAuth,omitempty"`
@@ -746,6 +774,39 @@ type ApiRunStatusResponseEndReason string
 
 // ApiRunStatusResponseStatus defines model for ApiRunStatusResponse.Status.
 type ApiRunStatusResponseStatus string
+
+// BodyPart A multipart field: `value` text, or a profile `file`.
+type BodyPart struct {
+	// ContentType This field's Content-Type. Default: none for a value, the file's for a file.
+	ContentType *string `json:"contentType,omitempty"`
+
+	// File A profile file sent as this field, instead of a value.
+	File *string `json:"file,omitempty"`
+
+	// Filename The filename sent for a file field. Default: the file's name.
+	Filename *string `json:"filename,omitempty"`
+
+	// Name The field name.
+	Name *string `json:"name,omitempty"`
+
+	// Value The field's text. `$$macros$$` from init scripts and variables sets work here, as in the payload.
+	Value *string `json:"value,omitempty"`
+}
+
+// BodySpec How the request body is built. Omit it, or `{"mode": "raw"}`, to send `payload` as is.
+type BodySpec struct {
+	// File The profile file a `file` body sends.
+	File *string `json:"file,omitempty"`
+
+	// Mode `raw` sends `payload`. `multipart` sends `parts` as multipart/form-data, with a random boundary per request and the Content-Type set to match. `file` sends one of the profile's files as the whole body, with its content type unless a Content-Type header says otherwise.
+	Mode *BodySpecMode `json:"mode,omitempty"`
+
+	// Parts The fields of a `multipart` body, in order. Up to 50.
+	Parts *[]BodyPart `json:"parts,omitempty"`
+}
+
+// BodySpecMode `raw` sends `payload`. `multipart` sends `parts` as multipart/form-data, with a random boundary per request and the Content-Type set to match. `file` sends one of the profile's files as the whole body, with its content type unless a Content-Type header says otherwise.
+type BodySpecMode string
 
 // BootstrapResult defines model for BootstrapResult.
 type BootstrapResult struct {
@@ -1131,6 +1192,31 @@ type MetricsExportTestResult struct {
 	Success *bool `json:"success,omitempty"`
 }
 
+// ProfileFileInfo A file the profile's requests can send, as a multipart part or as the whole body.
+type ProfileFileInfo struct {
+	// ContentType Content type it's sent with unless a part names another.
+	ContentType *string `json:"contentType,omitempty"`
+
+	// Name The file's name: 1-64 of `A-Z a-z 0-9 _ . -`. Parts and the body refer to it by this name.
+	Name *string `json:"name,omitempty"`
+
+	// Sha256 SHA-256 of its bytes, lower-case hex.
+	Sha256 *string `json:"sha256,omitempty"`
+
+	// Size Size in bytes.
+	Size      *int64     `json:"size,omitempty"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+}
+
+// ProfileFileRequest A file to store under the profile.
+type ProfileFileRequest struct {
+	// ContentType Its content type. Default `application/octet-stream`.
+	ContentType *string `json:"contentType,omitempty"`
+
+	// DataBase64 The file's bytes in base64. At most the plan's request size (and 8 MiB) per file, 8 MiB for all of a profile's files together.
+	DataBase64 string `json:"dataBase64"`
+}
+
 // RenameVariablesSetRequest defines model for RenameVariablesSetRequest.
 type RenameVariablesSetRequest struct {
 	Name string `json:"name"`
@@ -1447,6 +1533,9 @@ type ReplaceChecksJSONRequestBody = UpdateChecksRequest
 // SetClientCertificateJSONRequestBody defines body for SetClientCertificate for application/json ContentType.
 type SetClientCertificateJSONRequestBody = ClientCertificateRequest
 
+// PutProfileFileJSONRequestBody defines body for PutProfileFile for application/json ContentType.
+type PutProfileFileJSONRequestBody = ProfileFileRequest
+
 // SetHttpAuthJSONRequestBody defines body for SetHttpAuth for application/json ContentType.
 type SetHttpAuthJSONRequestBody = HttpAuthRequest
 
@@ -1648,6 +1737,17 @@ type ClientInterface interface {
 
 	// ExportProfile request
 	ExportProfile(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListProfileFiles request
+	ListProfileFiles(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteProfileFile request
+	DeleteProfileFile(ctx context.Context, id int64, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutProfileFileWithBody request with any body
+	PutProfileFileWithBody(ctx context.Context, id int64, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	PutProfileFile(ctx context.Context, id int64, name string, body PutProfileFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RemoveHttpAuth request
 	RemoveHttpAuth(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2183,6 +2283,54 @@ func (c *Client) SetClientCertificate(ctx context.Context, id int64, body SetCli
 
 func (c *Client) ExportProfile(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewExportProfileRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListProfileFiles(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListProfileFilesRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteProfileFile(ctx context.Context, id int64, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteProfileFileRequest(c.Server, id, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PutProfileFileWithBody(ctx context.Context, id int64, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutProfileFileRequestWithBody(c.Server, id, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PutProfileFile(ctx context.Context, id int64, name string, body PutProfileFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutProfileFileRequest(c.Server, id, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3722,6 +3870,135 @@ func NewExportProfileRequest(server string, id int64) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListProfileFilesRequest generates requests for ListProfileFiles
+func NewListProfileFilesRequest(server string, id int64) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/%s/files", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteProfileFileRequest generates requests for DeleteProfileFile
+func NewDeleteProfileFileRequest(server string, id int64, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/%s/files/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutProfileFileRequest calls the generic PutProfileFile builder with application/json body
+func NewPutProfileFileRequest(server string, id int64, name string, body PutProfileFileJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutProfileFileRequestWithBody(server, id, name, "application/json", bodyReader)
+}
+
+// NewPutProfileFileRequestWithBody generates requests for PutProfileFile with any type of body
+func NewPutProfileFileRequestWithBody(server string, id int64, name string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/profiles/%s/files/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewRemoveHttpAuthRequest generates requests for RemoveHttpAuth
 func NewRemoveHttpAuthRequest(server string, id int64) (*http.Request, error) {
 	var err error
@@ -4510,6 +4787,17 @@ type ClientWithResponsesInterface interface {
 
 	// ExportProfileWithResponse request
 	ExportProfileWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*ExportProfileResponse, error)
+
+	// ListProfileFilesWithResponse request
+	ListProfileFilesWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*ListProfileFilesResponse, error)
+
+	// DeleteProfileFileWithResponse request
+	DeleteProfileFileWithResponse(ctx context.Context, id int64, name string, reqEditors ...RequestEditorFn) (*DeleteProfileFileResponse, error)
+
+	// PutProfileFileWithBodyWithResponse request with any body
+	PutProfileFileWithBodyWithResponse(ctx context.Context, id int64, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutProfileFileResponse, error)
+
+	PutProfileFileWithResponse(ctx context.Context, id int64, name string, body PutProfileFileJSONRequestBody, reqEditors ...RequestEditorFn) (*PutProfileFileResponse, error)
 
 	// RemoveHttpAuthWithResponse request
 	RemoveHttpAuthWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*RemoveHttpAuthResponse, error)
@@ -5475,6 +5763,93 @@ func (r ExportProfileResponse) ContentType() string {
 	return ""
 }
 
+type ListProfileFilesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r ListProfileFilesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListProfileFilesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListProfileFilesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteProfileFileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteProfileFileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteProfileFileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteProfileFileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutProfileFileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r PutProfileFileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutProfileFileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutProfileFileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type RemoveHttpAuthResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -6319,6 +6694,41 @@ func (c *ClientWithResponses) ExportProfileWithResponse(ctx context.Context, id 
 	return ParseExportProfileResponse(rsp)
 }
 
+// ListProfileFilesWithResponse request returning *ListProfileFilesResponse
+func (c *ClientWithResponses) ListProfileFilesWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*ListProfileFilesResponse, error) {
+	rsp, err := c.ListProfileFiles(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListProfileFilesResponse(rsp)
+}
+
+// DeleteProfileFileWithResponse request returning *DeleteProfileFileResponse
+func (c *ClientWithResponses) DeleteProfileFileWithResponse(ctx context.Context, id int64, name string, reqEditors ...RequestEditorFn) (*DeleteProfileFileResponse, error) {
+	rsp, err := c.DeleteProfileFile(ctx, id, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteProfileFileResponse(rsp)
+}
+
+// PutProfileFileWithBodyWithResponse request with arbitrary body returning *PutProfileFileResponse
+func (c *ClientWithResponses) PutProfileFileWithBodyWithResponse(ctx context.Context, id int64, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutProfileFileResponse, error) {
+	rsp, err := c.PutProfileFileWithBody(ctx, id, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutProfileFileResponse(rsp)
+}
+
+func (c *ClientWithResponses) PutProfileFileWithResponse(ctx context.Context, id int64, name string, body PutProfileFileJSONRequestBody, reqEditors ...RequestEditorFn) (*PutProfileFileResponse, error) {
+	rsp, err := c.PutProfileFile(ctx, id, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutProfileFileResponse(rsp)
+}
+
 // RemoveHttpAuthWithResponse request returning *RemoveHttpAuthResponse
 func (c *ClientWithResponses) RemoveHttpAuthWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*RemoveHttpAuthResponse, error) {
 	rsp, err := c.RemoveHttpAuth(ctx, id, reqEditors...)
@@ -7021,6 +7431,54 @@ func ParseExportProfileResponse(rsp *http.Response) (*ExportProfileResponse, err
 		}
 		response.JSON200 = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseListProfileFilesResponse parses an HTTP response from a ListProfileFilesWithResponse call
+func ParseListProfileFilesResponse(rsp *http.Response) (*ListProfileFilesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListProfileFilesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseDeleteProfileFileResponse parses an HTTP response from a DeleteProfileFileWithResponse call
+func ParseDeleteProfileFileResponse(rsp *http.Response) (*DeleteProfileFileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteProfileFileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParsePutProfileFileResponse parses an HTTP response from a PutProfileFileWithResponse call
+func ParsePutProfileFileResponse(rsp *http.Response) (*PutProfileFileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutProfileFileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
 	}
 
 	return response, nil

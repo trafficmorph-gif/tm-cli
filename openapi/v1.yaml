@@ -110,7 +110,7 @@ paths:
 
         Name uniqueness is NOT enforced server-side: PUT will happily produce a duplicate-named pair under the same user. Subsequent name-keyed operations (POST `/profiles` upsert) would then resolve to the most-recently-created duplicate, which is rarely what the caller wanted. Clients that care about uniqueness (e.g. the MCP server's `tm_update_profile`) should pre-flight a `GET /profiles` and reject renames that would collide.
 
-        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds`, `checks` and `httpOptions` keep their stored values when omitted; every other field is replaced from the body.
+        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds`, `checks`, `httpOptions` and `body` keep their stored values when omitted; every other field is replaced from the body.
       operationId: updateProfile
       parameters:
       - name: id
@@ -270,6 +270,82 @@ paths:
       responses:
         "204":
           description: "Removed, or there were none."
+        "400":
+          description: Profile not found or not owned by this user.
+  /api/v1/profiles/{id}/files/{name}:
+    put:
+      tags:
+      - Profiles
+      summary: Add or replace a profile file
+      description: "Stores a file the profile's requests can send: as a multipart\
+        \ part (`body.parts[].file`) or as the whole body (`body.mode` `file`). A\
+        \ file of the same name is replaced. A profile has at most 5 files and 8 MiB\
+        \ in all; each is at most the plan's request size. Runs read the files when\
+        \ they start; remote regions get them in `run-init`. Exports carry them."
+      operationId: putProfileFile
+      parameters:
+      - name: id
+        in: path
+        description: Profile id.
+        required: true
+        schema:
+          type: integer
+          format: int64
+        example: 42
+      - name: name
+        in: path
+        description: "File name: 1-64 of `A-Z a-z 0-9 _ . -`."
+        required: true
+        schema:
+          type: string
+        example: avatar.png
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileFileRequest"
+        required: true
+      responses:
+        "400":
+          description: "Profile not found or not owned by this user, or the name,\
+            \ type or size can't be used, e.g. `{\"error\": \"A profile can have at\
+            \ most 5 files; remove one first\"}`."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ProfileFileInfo"
+        "200":
+          description: The file now stored.
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ProfileFileInfo"
+    delete:
+      tags:
+      - Profiles
+      summary: Remove a profile file
+      description: Deletes the file. A body that still names it is refused when a
+        run starts.
+      operationId: deleteProfileFile
+      parameters:
+      - name: id
+        in: path
+        description: Profile id.
+        required: true
+        schema:
+          type: integer
+          format: int64
+        example: 42
+      - name: name
+        in: path
+        description: File name.
+        required: true
+        schema:
+          type: string
+        example: avatar.png
+      responses:
+        "204":
+          description: "Removed, or there was none of that name."
         "400":
           description: Profile not found or not owned by this user.
   /api/v1/profiles/{id}/client-certificate:
@@ -517,7 +593,7 @@ paths:
 
         If the request body includes a `schedule` block, a `ScheduledRun` is created or replaced in the same logical transaction.
 
-        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds`, `checks` and `httpOptions` keep their stored values when omitted (null); every other field is replaced from the body.
+        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds`, `checks`, `httpOptions` and `body` keep their stored values when omitted (null); every other field is replaced from the body.
       operationId: createProfile
       requestBody:
         content:
@@ -1061,6 +1137,17 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/CaptureAnalysisResponse"
+        "400":
+          description: "Missing `sourceId` or blank `path`; source not found or owned\
+            \ by another user (`{\"error\":\"Capture source not found\"}`); the file\
+            \ could not be opened (`{\"error\":\"Failed to open remote stream: <reason>\"\
+            }`, e.g. missing file, path outside the source's root, authentication\
+            \ failure, file over the size cap); or the capture failed to parse. Body:\
+            \ `{\"error\":\"<reason>\"}`."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureAnalysisResponse"
         "429":
           description: "Analysed from this source too recently. Body: `{\"error\"\
             :\"Too many analyse stream requests for this source. Try again in N seconds.\"\
@@ -1071,17 +1158,6 @@ paths:
               style: simple
               schema:
                 type: integer
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureAnalysisResponse"
-        "400":
-          description: "Missing `sourceId` or blank `path`; source not found or owned\
-            \ by another user (`{\"error\":\"Capture source not found\"}`); the file\
-            \ could not be opened (`{\"error\":\"Failed to open remote stream: <reason>\"\
-            }`, e.g. missing file, path outside the source's root, authentication\
-            \ failure, file over the size cap); or the capture failed to parse. Body:\
-            \ `{\"error\":\"<reason>\"}`."
           content:
             '*/*':
               schema:
@@ -1305,6 +1381,39 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/ApiRunStatusResponse"
+  /api/v1/profiles/{id}/files:
+    get:
+      tags:
+      - Profiles
+      summary: List a profile's files
+      description: "The files the profile's requests can send, without their bytes."
+      operationId: listProfileFiles
+      parameters:
+      - name: id
+        in: path
+        description: Profile id.
+        required: true
+        schema:
+          type: integer
+          format: int64
+        example: 42
+      responses:
+        "200":
+          description: "The files, by name."
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProfileFileInfo"
+        "400":
+          description: Profile not found or not owned by this user.
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProfileFileInfo"
   /api/v1/profiles/{id}/export:
     get:
       tags:
@@ -1327,6 +1436,13 @@ paths:
           format: int64
         example: 42
       responses:
+        "200":
+          description: The portable document.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
         "400":
           description: "Profile not found or not owned by this user. Body: `{\"error\"\
             :\"Profile not found\"}`."
@@ -1336,13 +1452,6 @@ paths:
                 type: object
                 additionalProperties:
                   type: object
-        "200":
-          description: The portable document.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
   /api/v1/history:
     get:
       tags:
@@ -1880,12 +1989,63 @@ components:
             $ref: "#/components/schemas/CheckRule"
         httpOptions:
           $ref: "#/components/schemas/HttpOptions"
+        body:
+          $ref: "#/components/schemas/BodySpec"
         schedule:
           $ref: "#/components/schemas/ScheduleBlock"
       description: "Create or update payload for a traffic profile. The `points` array\
         \ defines the RPS curve (one or more (x,y) coordinates where x is seconds\
         \ since run-start and y is target RPS). The optional `schedule` block atomically\
         \ creates or replaces an automated schedule alongside the profile."
+    BodyPart:
+      type: object
+      properties:
+        name:
+          type: string
+          description: The field name.
+          example: avatar
+        value:
+          type: string
+          description: "The field's text. `$$macros$$` from init scripts and variables\
+            \ sets work here, as in the payload."
+          example: "{\"userId\": $$userId$$}"
+        file:
+          type: string
+          description: "A profile file sent as this field, instead of a value."
+          example: avatar.png
+        filename:
+          type: string
+          description: "The filename sent for a file field. Default: the file's name."
+        contentType:
+          type: string
+          description: "This field's Content-Type. Default: none for a value, the\
+            \ file's for a file."
+      description: "A multipart field: `value` text, or a profile `file`."
+    BodySpec:
+      type: object
+      properties:
+        mode:
+          type: string
+          description: "`raw` sends `payload`. `multipart` sends `parts` as multipart/form-data,\
+            \ with a random boundary per request and the Content-Type set to match.\
+            \ `file` sends one of the profile's files as the whole body, with its\
+            \ content type unless a Content-Type header says otherwise."
+          example: multipart
+          enum:
+          - raw
+          - multipart
+          - file
+        parts:
+          type: array
+          description: "The fields of a `multipart` body, in order. Up to 50."
+          items:
+            $ref: "#/components/schemas/BodyPart"
+        file:
+          type: string
+          description: The profile file a `file` body sends.
+          example: payload.bin
+      description: "How the request body is built. Omit it, or `{\"mode\": \"raw\"\
+        }`, to send `payload` as is."
     CheckRule:
       type: object
       properties:
@@ -2171,6 +2331,12 @@ components:
           $ref: "#/components/schemas/ClientCertificateInfo"
         httpAuth:
           $ref: "#/components/schemas/HttpAuthInfo"
+        body:
+          $ref: "#/components/schemas/BodySpec"
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProfileFileInfo"
         createdAt:
           type: string
           format: date-time
@@ -2219,6 +2385,30 @@ components:
           - basic
           - digest
       description: "The profile's HTTP auth: its type only, never the credentials."
+    ProfileFileInfo:
+      type: object
+      properties:
+        name:
+          type: string
+          description: "The file's name: 1-64 of `A-Z a-z 0-9 _ . -`. Parts and the\
+            \ body refer to it by this name."
+          example: avatar.png
+        contentType:
+          type: string
+          description: Content type it's sent with unless a part names another.
+          example: image/png
+        size:
+          type: integer
+          description: Size in bytes.
+          format: int64
+        sha256:
+          type: string
+          description: "SHA-256 of its bytes, lower-case hex."
+        updatedAt:
+          type: string
+          format: date-time
+      description: "A file the profile's requests can send, as a multipart part or\
+        \ as the whole body."
     ScheduledRunResponse:
       type: object
       properties:
@@ -2305,6 +2495,24 @@ components:
           format: password
       description: Credentials the profile's requests answer HTTP authentication with.
         Stored encrypted; only the type is ever returned.
+    ProfileFileRequest:
+      required:
+      - dataBase64
+      type: object
+      properties:
+        contentType:
+          maxLength: 256
+          minLength: 0
+          type: string
+          description: Its content type. Default `application/octet-stream`.
+          example: image/png
+        dataBase64:
+          maxLength: 11200000
+          minLength: 0
+          type: string
+          description: "The file's bytes in base64. At most the plan's request size\
+            \ (and 8 MiB) per file, 8 MiB for all of a profile's files together."
+      description: A file to store under the profile.
     ClientCertificateRequest:
       type: object
       properties:
