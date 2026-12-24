@@ -311,6 +311,24 @@ func (e HttpAuthRequestType) Valid() bool {
 	}
 }
 
+// Defines values for HttpOptionsCookies.
+const (
+	Iteration HttpOptionsCookies = "iteration"
+	User      HttpOptionsCookies = "user"
+)
+
+// Valid indicates whether the value is a known member of the HttpOptionsCookies enum.
+func (e HttpOptionsCookies) Valid() bool {
+	switch e {
+	case Iteration:
+		return true
+	case User:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MetricsExportConfigTemporality.
 const (
 	MetricsExportConfigTemporalityCUMULATIVE MetricsExportConfigTemporality = "CUMULATIVE"
@@ -1085,6 +1103,9 @@ type HttpAuthRequestType string
 
 // HttpOptions HTTP client options for the profile's requests. Omit a field for the default.
 type HttpOptions struct {
+	// Cookies Keep cookies as a browser would: what responses set (`Set-Cookie`) goes back with later requests, redirect hops and follow-ups included. `iteration`: every iteration (a request with its redirects and follow-ups) starts without cookies, as in k6. `user`: a concurrent user keeps them between its iterations; in RPS mode, which has no users, the same as `iteration`. Only for your verified domains. Omit it to ignore cookies.
+	Cookies *HttpOptionsCookies `json:"cookies,omitempty"`
+
 	// Hosts DNS overrides, like curl's --resolve: host name to the IPv4 or IPv6 address its connections go to instead of what DNS says, for every request of the run (redirect hops and follow-ups too). Host, SNI and the certificate check keep the name. Up to 10. Each host must be a verified domain, and the server at the address must serve that domain's verification file (`/.well-known/trafficmorph-verify.txt`), checked when a run starts.
 	Hosts *map[string]string `json:"hosts,omitempty"`
 
@@ -1097,6 +1118,9 @@ type HttpOptions struct {
 	// TimeoutMs Time each request may take, in ms (100-60000), from sending it until its body has arrived, redirects included. Default 5000.
 	TimeoutMs *int32 `json:"timeoutMs,omitempty"`
 }
+
+// HttpOptionsCookies Keep cookies as a browser would: what responses set (`Set-Cookie`) goes back with later requests, redirect hops and follow-ups included. `iteration`: every iteration (a request with its redirects and follow-ups) starts without cookies, as in k6. `user`: a concurrent user keeps them between its iterations; in RPS mode, which has no users, the same as `iteration`. Only for your verified domains. Omit it to ignore cookies.
+type HttpOptionsCookies string
 
 // ImportTrafficProfileResponse defines model for ImportTrafficProfileResponse.
 type ImportTrafficProfileResponse struct {

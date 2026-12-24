@@ -1036,17 +1036,6 @@ paths:
               $ref: "#/components/schemas/CaptureImportRemoteRequest"
         required: true
       responses:
-        "400":
-          description: "Invalid body (missing `sourceId` / `selections`, blank `path`,\
-            \ a selection with blank `method` or `urlSkeleton`); source not found\
-            \ or owned by another user (`{\"error\":\"Capture source not found\"}`);\
-            \ the file could not be opened (`{\"error\":\"Failed to open remote stream:\
-            \ <reason>\"}`); the capture failed to re-parse; or the per-user profile\
-            \ limit was reached. Body: `{\"error\":\"<reason>\"}`."
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureImportResult"
         "429":
           description: "Imported from this source too recently. Body: `{\"error\"\
             :\"Too many import stream requests for this source. Try again in N seconds.\"\
@@ -1057,6 +1046,17 @@ paths:
               style: simple
               schema:
                 type: integer
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureImportResult"
+        "400":
+          description: "Invalid body (missing `sourceId` / `selections`, blank `path`,\
+            \ a selection with blank `method` or `urlSkeleton`); source not found\
+            \ or owned by another user (`{\"error\":\"Capture source not found\"}`);\
+            \ the file could not be opened (`{\"error\":\"Failed to open remote stream:\
+            \ <reason>\"}`); the capture failed to re-parse; or the per-user profile\
+            \ limit was reached. Body: `{\"error\":\"<reason>\"}`."
           content:
             '*/*':
               schema:
@@ -1130,6 +1130,20 @@ paths:
               $ref: "#/components/schemas/CaptureAnalyseRemoteRequest"
         required: true
       responses:
+        "429":
+          description: "Analysed from this source too recently. Body: `{\"error\"\
+            :\"Too many analyse stream requests for this source. Try again in N seconds.\"\
+            }`."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureAnalysisResponse"
         "200":
           description: Analysis complete; response carries one group per detected
             endpoint.
@@ -1144,20 +1158,6 @@ paths:
             }`, e.g. missing file, path outside the source's root, authentication\
             \ failure, file over the size cap); or the capture failed to parse. Body:\
             \ `{\"error\":\"<reason>\"}`."
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureAnalysisResponse"
-        "429":
-          description: "Analysed from this source too recently. Body: `{\"error\"\
-            :\"Too many analyse stream requests for this source. Try again in N seconds.\"\
-            }`."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              style: simple
-              schema:
-                type: integer
           content:
             '*/*':
               schema:
@@ -2160,6 +2160,18 @@ components:
             \ when a run starts."
           example:
             api.example.com: 203.0.113.10
+        cookies:
+          type: string
+          description: "Keep cookies as a browser would: what responses set (`Set-Cookie`)\
+            \ goes back with later requests, redirect hops and follow-ups included.\
+            \ `iteration`: every iteration (a request with its redirects and follow-ups)\
+            \ starts without cookies, as in k6. `user`: a concurrent user keeps them\
+            \ between its iterations; in RPS mode, which has no users, the same as\
+            \ `iteration`. Only for your verified domains. Omit it to ignore cookies."
+          example: iteration
+          enum:
+          - iteration
+          - user
       description: HTTP client options for the profile's requests. Omit a field for
         the default.
     RunThreshold:
