@@ -1117,6 +1117,9 @@ type HttpOptions struct {
 
 	// TimeoutMs Time each request may take, in ms (100-60000), from sending it until its body has arrived, redirects included. Default 5000.
 	TimeoutMs *int32 `json:"timeoutMs,omitempty"`
+
+	// TraceSampling Send a W3C `traceparent` header with every request, each starting a trace of its own, so your tracing backend shows the traces the run caused. The value is the share marked as sampled, 0 to 1: 0.01 has the target record about 1% of the requests, 1 every one of them, which can overload its tracing. Hex digits 9-16 of each trace id are the first 8 of the run's `runId`. A request that sets its own `traceparent` keeps it, and follow-ups to domains you haven't verified get none. Omit it to send no header.
+	TraceSampling *float64 `json:"traceSampling,omitempty"`
 }
 
 // HttpOptionsCookies Keep cookies as a browser would: what responses set (`Set-Cookie`) goes back with later requests, redirect hops and follow-ups included. `iteration`: every iteration (a request with its redirects and follow-ups) starts without cookies, as in k6. `user`: a concurrent user keeps them between its iterations; in RPS mode, which has no users, the same as `iteration`. Only for your verified domains. Omit it to ignore cookies.
