@@ -212,6 +212,43 @@ tm runs start 42 --wait --fail-on-verdict FAIL --tag "$GITHUB_SHA" --region eu-w
 `--tag` can be repeated or comma-separated (up to 20 tags); tags are
 stored lowercase on the run's history row.
 
+#### Show the result in the CI system (JUnit report)
+
+```bash
+tm runs start 42 --wait --junit reports/load-test.xml
+```
+
+writes the outcome as JUnit XML, which GitLab, Jenkins, Azure DevOps,
+CircleCI and the GitHub test-report actions display. It has one test case
+for the run, one per threshold (named by its condition, e.g.
+`threshold: p95 < 200ms`, so it can be followed from run to run) and one
+for the regression verdict, when there is one.
+
+- The report has a failure or an error exactly when the command exits
+  non-zero. It's written in that case too, so upload it even when the step
+  fails.
+- What doesn't gate is `skipped`, with the reason: a failed threshold under
+  `--no-thresholds`, a WARN or FAIL verdict that isn't in
+  `--fail-on-verdict`.
+- Checks gate only through a `checks` threshold, so they aren't test cases.
+  Their pass rates are in the output of the `run finished` case.
+- The file is replaced before the run starts, with an error that holds until
+  the run is judged. A job that is killed halfway doesn't leave an old pass.
+- It names the profile, the run and its figures, but not the target URL,
+  which can carry a token.
+
+GitLab shows it in the merge request:
+
+```yaml
+load-test:
+  script:
+    - tm runs start 42 --wait --junit load-test.xml
+  artifacts:
+    when: always
+    reports:
+      junit: load-test.xml
+```
+
 #### Follow-up steps, single checks, and stopping a run early
 
 A threshold can also carry:

@@ -133,6 +133,7 @@ type runsStartFlags struct {
 	region         string
 	tags           []string
 	noThresholds   bool
+	junit          string
 }
 
 var runsStart runsStartFlags
@@ -201,6 +202,10 @@ A threshold with abortOnFail stops the run as soon as it fails. --wait then
 returns early: the run ends COMPLETED but its history row says ABORTED and why,
 its thresholds fail, and it exits 99 like any other threshold failure.
 
+--junit writes the outcome as JUnit XML for a CI system to show: one test case
+per threshold, one for the verdict, one for the run itself. It has a failure or
+an error exactly when the command exits non-zero, and is written then too.
+
 Exit codes:
   99  thresholds failed, including a run an abortOnFail threshold stopped (--wait)
   2   FAIL          --fail-on-verdict: a check crossed the failure threshold
@@ -228,6 +233,8 @@ Exit codes:
 		"Tag for the run's history row, e.g. a commit SHA; repeat or comma-separate for several (max 20)")
 	cmd.Flags().BoolVar(&runsStart.noThresholds, "no-thresholds", false,
 		"Report the profile's thresholds but don't exit 99 when they fail (--wait only)")
+	cmd.Flags().StringVar(&runsStart.junit, "junit", "",
+		"Write the outcome to this file as JUnit XML, also when the run fails (--wait only)")
 	return cmd
 }
 
@@ -256,6 +263,27 @@ func startRun(ctx context.Context, c *api.ClientWithResponses, id int64, region 
 }
 
 func runStart(cmd *cobra.Command, args []string) error {
+	if !cmd.Flags().Changed("junit") {
+		return startAndGate(cmd, args, nil)
+	}
+	if !runsStart.wait {
+		return fmt.Errorf("--junit requires --wait")
+	}
+	// An empty path is most likely an unset CI variable; "-" would be a file.
+	if path := strings.TrimSpace(runsStart.junit); path == "" || path == "-" {
+		return fmt.Errorf("--junit needs a file path, got %q", runsStart.junit)
+	}
+	report := &junitReport{path: runsStart.junit, profile: args[0],
+		noThresholds: runsStart.noThresholds, failOnVerdict: runsStart.failOnVerdict}
+	if err := report.start(); err != nil {
+		return err
+	}
+	return report.finish(startAndGate(cmd, args, report))
+}
+
+// startAndGate starts the run and, with --wait, turns its result into the
+// exit decision. report, when not nil, gets the run's history row.
+func startAndGate(cmd *cobra.Command, args []string, report *junitReport) error {
 	id, err := parseInt64(args[0])
 	if err != nil {
 		return fmt.Errorf("invalid profile id %q: %w", args[0], err)
@@ -359,6 +387,9 @@ func runStart(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("fetch run history: %w", err)
 	}
+	if report != nil {
+		report.history = history
+	}
 
 	if config.JSON {
 		if err := writeJSON(cmd.OutOrStdout(), history); err != nil {
@@ -435,9 +466,13 @@ func thresholdResults(history map[string]interface{}) []map[string]interface{} {
 // of step checkout >= 99% (...)"), and marking the one that stopped an
 // aborted run, whose actual is the value at the moment of the abort.
 func describeThreshold(r map[string]interface{}) string {
+	return fmt.Sprintf("%s (%s)", thresholdCondition(r), thresholdActual(r))
+}
+
+// thresholdCondition is the threshold itself, e.g. "p95 of step checkout < 500ms".
+func thresholdCondition(r map[string]interface{}) string {
 	metric, _ := r["metric"].(string)
 	op, _ := r["op"].(string)
-	unit := thresholdUnit(metric)
 	label := metric
 	if check, _ := r["check"].(string); check != "" {
 		label += " of check " + check
@@ -445,14 +480,20 @@ func describeThreshold(r map[string]interface{}) string {
 	if step, _ := r["step"].(string); step != "" {
 		label += " of step " + step
 	}
+	return fmt.Sprintf("%s %s %s%s", label, op, formatThresholdNumber(r["value"]), thresholdUnit(metric))
+}
+
+// thresholdActual is what the run measured for it, e.g. "actual 812.4ms".
+func thresholdActual(r map[string]interface{}) string {
+	metric, _ := r["metric"].(string)
 	actual := "no data"
 	if a, ok := r["actual"]; ok && a != nil {
-		actual = "actual " + formatThresholdNumber(a) + unit
+		actual = "actual " + formatThresholdNumber(a) + thresholdUnit(metric)
 	}
 	if triggered, _ := r["triggeredAbort"].(bool); triggered {
 		actual += "; aborted the run"
 	}
-	return fmt.Sprintf("%s %s %s%s (%s)", label, op, formatThresholdNumber(r["value"]), unit, actual)
+	return actual
 }
 
 // formatThresholdNumber prints a history number in plain decimal. The server
@@ -954,7 +995,10 @@ func (e *exitCodeError) ExitCode() int { return e.code }
 // and the verdict reasons (which explain WHY the gate triggered
 // — critical for actionable CI logs).
 func printHistorySummary(cmd *cobra.Command, h map[string]interface{}) {
-	out := cmd.OutOrStdout()
+	writeHistorySummary(cmd.OutOrStdout(), h)
+}
+
+func writeHistorySummary(out io.Writer, h map[string]interface{}) {
 	fmt.Fprintf(out, "Run id:       %v\n", h["id"])
 	fmt.Fprintf(out, "Verdict:      %v\n", h["autoVerdict"])
 	fmt.Fprintf(out, "Total reqs:   %v\n", h["totalRequests"])

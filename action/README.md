@@ -32,6 +32,22 @@ same step also exits **99** when any of them fails, or when an
 `abortOnFail` threshold stops the run early — no extra flag, and
 no baseline needed. See [Thresholds](../README.md#ci-gating--fail-the-build-on-absolute-limits-thresholds).
 
+To keep the result with the workflow run, add `--junit` and upload the
+file even when the gate fails:
+
+```yaml
+      - run: tm runs start 42 --wait --fail-on-verdict FAIL,WARN --junit load-test.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: load-test
+          path: load-test.xml
+```
+
+GitHub doesn't display JUnit XML itself; a test-report action can turn the
+same file into a check on the pull request. See
+[JUnit report](../README.md#show-the-result-in-the-ci-system-junit-report).
+
 ## Inputs
 
 | Input | Required | Default | Notes |
