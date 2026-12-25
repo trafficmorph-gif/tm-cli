@@ -15,7 +15,7 @@ jobs:
   load-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: trafficmorph-gif/tm-cli/action@v0.4.0
+      - uses: trafficmorph-gif/tm-cli/action@v0.5.0
         with:
           api-key: ${{ secrets.TRAFFICMORPH_API_KEY }}
           base-url: https://app.your-trafficmorph-host.com
@@ -66,7 +66,7 @@ same file into a check on the pull request. See
 
 ## Version pinning
 
-**Always pin to an exact tag** (`@v0.4.0`) in production workflows.
+**Always pin to an exact tag** (`@v0.5.0`) in production workflows.
 `@v1` (the moving major-version convention some actions maintain)
 is NOT published — Renovate/Dependabot will surface release updates
 as PRs, which is the safe trade-off.
@@ -95,7 +95,7 @@ as PRs, which is the safe trade-off.
 
 ## Action ref vs binary version — they're independent
 
-**Important:** pinning the action ref (`@v0.4.0`) selects which
+**Important:** pinning the action ref (`@v0.5.0`) selects which
 `action.yml` runs. It does **not** select which `tm` binary gets
 installed — that's controlled by the `version` input, which defaults
 to `latest`.
@@ -103,7 +103,7 @@ to `latest`.
 So the bare invocation:
 
 ```yaml
-- uses: trafficmorph-gif/tm-cli/action@v0.4.0
+- uses: trafficmorph-gif/tm-cli/action@v0.5.0
 ```
 
 …runs the action.yml of that tag but installs **the latest** release binary
@@ -111,9 +111,9 @@ So the bare invocation:
 both:
 
 ```yaml
-- uses: trafficmorph-gif/tm-cli/action@v0.4.0
+- uses: trafficmorph-gif/tm-cli/action@v0.5.0
   with:
-    version: v0.4.0
+    version: v0.5.0
 ```
 
 GitHub Actions does **not** support expression interpolation in
@@ -124,9 +124,9 @@ validation. Two valid ways to keep the two pins in sync:
 **Option 1 — repeat the literal** (simplest):
 
 ```yaml
-- uses: trafficmorph-gif/tm-cli/action@v0.4.0
+- uses: trafficmorph-gif/tm-cli/action@v0.5.0
   with:
-    version: v0.4.0
+    version: v0.5.0
 ```
 
 Renovate / Dependabot can bump both lines automatically because they
@@ -147,9 +147,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Single pin lives here, shared across every consumer workflow.
-      - uses: trafficmorph-gif/tm-cli/action@v0.4.0
+      - uses: trafficmorph-gif/tm-cli/action@v0.5.0
         with:
-          version: v0.4.0
+          version: v0.5.0
           api-key: ${{ secrets.TRAFFICMORPH_API_KEY }}
       - run: tm runs start ${{ inputs.profile-id }} --wait --fail-on-verdict FAIL
 ```
