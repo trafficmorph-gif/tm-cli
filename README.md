@@ -49,7 +49,7 @@ curl -sSL https://raw.githubusercontent.com/trafficmorph-gif/tm-cli/main/install
 ### GitHub Actions
 
 ```yaml
-- uses: trafficmorph-gif/tm-cli/cli/action@v0.4.0
+- uses: trafficmorph-gif/tm-cli/action@v0.4.0
   with:
     api-key: ${{ secrets.TRAFFICMORPH_API_KEY }}
     base-url: https://app.your-trafficmorph-host.com

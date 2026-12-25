@@ -3,11 +3,11 @@
 #
 # Usage:
 #
-#   curl -sSL https://raw.githubusercontent.com/trafficmorph-gif/tm-cli/main/cli/install.sh | sh
+#   curl -sSL https://raw.githubusercontent.com/trafficmorph-gif/tm-cli/main/install.sh | sh
 #
 # Pin a specific version (recommended for CI):
 #
-#   curl -sSL https://raw.githubusercontent.com/trafficmorph-gif/tm-cli/main/cli/install.sh | TM_VERSION=v0.1.0 sh
+#   curl -sSL https://raw.githubusercontent.com/trafficmorph-gif/tm-cli/main/install.sh | TM_VERSION=v0.1.0 sh
 #
 # Override the install location (default $HOME/.local/bin, falls
 # back to /usr/local/bin if $HOME/.local/bin isn't writable):

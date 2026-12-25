@@ -15,7 +15,7 @@ jobs:
   load-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: trafficmorph-gif/tm-cli/cli/action@v0.4.0
+      - uses: trafficmorph-gif/tm-cli/action@v0.4.0
         with:
           api-key: ${{ secrets.TRAFFICMORPH_API_KEY }}
           base-url: https://app.your-trafficmorph-host.com
@@ -52,7 +52,7 @@ same file into a check on the pull request. See
 
 | Input | Required | Default | Notes |
 |---|---|---|---|
-| `version` | no | `latest` | Pin to an exact tag (`v0.2.0`) for reproducible workflows. `latest` resolves via the GitHub Releases API on each run, which means newer releases roll in automatically — fine for trunk-targeted jobs, risky for release branches. |
+| `version` | no | `latest` | Pin to an exact tag (`vX.Y.Z`) for reproducible workflows. `latest` resolves via the GitHub Releases API on each run, which means newer releases roll in automatically — fine for trunk-targeted jobs, risky for release branches. |
 | `api-key` | no | — | Pass via secret: `${{ secrets.TRAFFICMORPH_API_KEY }}`. Exported as `$TM_API_KEY` for downstream steps; also added to the action log mask so it can't accidentally leak. |
 | `base-url` | no | — | TrafficMorph base URL. Exported as `$TM_BASE_URL` for downstream steps. Omit if your job sets it via repo / org env vars instead. |
 | `install-dir` | no | `~/.local/bin` | Directory the `tm` binary lands in. Almost never needs overriding. |
@@ -89,9 +89,9 @@ as PRs, which is the safe trade-off.
 
 ## What the action installs
 
-- Binary: `tm` (Go 1.25, statically linked, ~9 MB stripped)
-- Source: https://github.com/trafficmorph-gif/tm-cli — `cli/` directory
-- License: proprietary (see the parent project's terms)
+- Binary: `tm` (Go 1.25, statically linked, ~7 MB stripped)
+- Source: https://github.com/trafficmorph-gif/tm-cli
+- License: Apache 2.0 (see [LICENSE](../LICENSE))
 
 ## Action ref vs binary version — they're independent
 
@@ -103,17 +103,17 @@ to `latest`.
 So the bare invocation:
 
 ```yaml
-- uses: trafficmorph-gif/tm-cli/cli/action@v0.4.0
+- uses: trafficmorph-gif/tm-cli/action@v0.4.0
 ```
 
-…runs the v0.2.0 action.yml but installs **the latest** release binary
-— which may drift past v0.2.0 over time. For strict pinning, set
+…runs the action.yml of that tag but installs **the latest** release binary
+— which may be newer than the tag. For strict pinning, set
 both:
 
 ```yaml
-- uses: trafficmorph-gif/tm-cli/cli/action@v0.4.0
+- uses: trafficmorph-gif/tm-cli/action@v0.4.0
   with:
-    version: v0.2.0
+    version: v0.4.0
 ```
 
 GitHub Actions does **not** support expression interpolation in
@@ -124,9 +124,9 @@ validation. Two valid ways to keep the two pins in sync:
 **Option 1 — repeat the literal** (simplest):
 
 ```yaml
-- uses: trafficmorph-gif/tm-cli/cli/action@v0.4.0
+- uses: trafficmorph-gif/tm-cli/action@v0.4.0
   with:
-    version: v0.2.0
+    version: v0.4.0
 ```
 
 Renovate / Dependabot can bump both lines automatically because they
@@ -147,9 +147,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Single pin lives here, shared across every consumer workflow.
-      - uses: trafficmorph-gif/tm-cli/cli/action@v0.4.0
+      - uses: trafficmorph-gif/tm-cli/action@v0.4.0
         with:
-          version: v0.2.0
+          version: v0.4.0
           api-key: ${{ secrets.TRAFFICMORPH_API_KEY }}
       - run: tm runs start ${{ inputs.profile-id }} --wait --fail-on-verdict FAIL
 ```
@@ -162,13 +162,13 @@ place per repo.
 
 Action and CLI binary versions are cut together as a single git tag
 (the release workflow builds the binary; checking out the tag
-provides the action.yml). After cutting `v0.2.0`, both
-`@v0.4.0` (action) and `version: v0.2.0` (binary) become available
+provides the action.yml). After cutting `vX.Y.Z`, both
+`@vX.Y.Z` (action) and `version: vX.Y.Z` (binary) become available
 on the same release.
 
 ```
-git tag -a v0.2.0 -m "tm v0.2.0"
-git push origin v0.2.0
+git tag -a vX.Y.Z -m "tm vX.Y.Z"
+git push origin vX.Y.Z
 ```
 
 The `.github/workflows/release.yml` workflow handles binary builds
