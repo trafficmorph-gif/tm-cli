@@ -20,9 +20,10 @@ import (
 // fetchLatestHistoryForProfile when the /history endpoint succeeds
 // (HTTP 200) but its `content` array is empty — i.e. the run's
 // history row hasn't been persisted yet. The retry loop in
-// waitForHistoryWithVerdict checks for this specific error and
-// retries only on it; every other error (network / 401 / 403 /
-// 500) bubbles out immediately so persistent failures fail fast
+// waitForHistoryWithVerdict checks for this specific error to keep
+// waiting for the row. A transientError (network / 429 / 5xx) is
+// retried separately, see retry.go; every other error (401 / 403 /
+// 404) bubbles out immediately so persistent failures fail fast
 // instead of accumulating misleading "no history row appeared"
 // timeout messages.
 var errHistoryRowNotReady = errors.New("history row not ready yet")
@@ -205,6 +206,11 @@ its thresholds fail, and it exits 99 like any other threshold failure.
 --junit writes the outcome as JUnit XML for a CI system to show: one test case
 per threshold, one for the verdict, one for the run itself. It has a failure or
 an error exactly when the command exits non-zero, and is written then too.
+
+While waiting, a lost connection, a 429 or a 5xx is retried, with a note on
+stderr, until the server has given no answer for 5 minutes or --wait-timeout is
+up. Then it exits 1; the run itself may still be going. Starting the run is
+never retried.
 
 Exit codes:
   99  thresholds failed, including a run an abortOnFail threshold stopped (--wait)
@@ -577,25 +583,24 @@ func resolveGateExit(history map[string]interface{}, failOnVerdictSpec string) e
 
 func waitForRunFinish(cmd *cobra.Command, c *api.ClientWithResponses, profileID int64) error {
 	deadline := time.Now().Add(runsStart.waitTimeout)
+	retry := pollRetry{deadline: deadline}
 	for {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("run did not finish within %s", runsStart.waitTimeout)
 		}
 
-		ctx, cancel := shortCtx()
-		resp, err := c.GetProfileWithResponse(ctx, profileID)
-		cancel()
+		status, err := fetchRunStatus(c, profileID)
+		var transient *transientError
+		if errors.As(err, &transient) {
+			if err := retry.wait(cmd, "check the run", transient); err != nil {
+				return fmt.Errorf("lost track of the run, which may still be going: %w", err)
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}
-		if resp.StatusCode() >= 400 {
-			return errorFromResponse(resp.StatusCode(), resp.Body)
-		}
-		var p api.ApiProfileResponse
-		if err := json.Unmarshal(resp.Body, &p); err != nil {
-			return fmt.Errorf("decode profile during poll: %w", err)
-		}
-		status := formatStrPtr(p.Status)
+		retry = pollRetry{deadline: deadline}
 		if status != "RUNNING" && status != "PAUSED" {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Run finished (status=%s)\n", status)
 			return nil
@@ -610,6 +615,24 @@ func waitForRunFinish(cmd *cobra.Command, c *api.ClientWithResponses, profileID 
 			return cmd.Context().Err()
 		}
 	}
+}
+
+// fetchRunStatus returns the profile's current run status.
+func fetchRunStatus(c *api.ClientWithResponses, profileID int64) (string, error) {
+	ctx, cancel := shortCtx()
+	defer cancel()
+	resp, err := c.GetProfileWithResponse(ctx, profileID)
+	if err != nil {
+		return "", &transientError{err: err}
+	}
+	if err := responseError(resp.HTTPResponse, resp.Body); err != nil {
+		return "", err
+	}
+	var p api.ApiProfileResponse
+	if err := json.Unmarshal(resp.Body, &p); err != nil {
+		return "", fmt.Errorf("decode profile during poll: %w", err)
+	}
+	return formatStrPtr(p.Status), nil
 }
 
 // waitForHistoryWithVerdict polls the profile's newest history rows
@@ -643,6 +666,11 @@ func waitForRunFinish(cmd *cobra.Command, c *api.ClientWithResponses, profileID 
 // Backoff starts at 500ms and doubles up to 5s per attempt.
 // Setting --verdict-timeout=0 disables the wait and behaves like
 // a single fetch (useful in tests).
+//
+// Failures that may pass (see retry.go) are retried. The time they
+// take doesn't count against --verdict-timeout, which is about how
+// long the server takes to produce the verdict, not about whether it
+// can be asked; they can add up to maxPollOutage to it in total.
 func waitForHistoryWithVerdict(cmd *cobra.Command, c *api.ClientWithResponses, profileID int64, priorTopID *int64, startedRunID string) (map[string]interface{}, error) {
 	var (
 		deadline    = time.Now().Add(runsStart.verdictTimeout)
@@ -651,9 +679,13 @@ func waitForHistoryWithVerdict(cmd *cobra.Command, c *api.ClientWithResponses, p
 		lastNewRow  map[string]interface{} // most-recent row WHOSE ID DIFFERS from priorTopID
 		otherRunIDs []string               // newer rows seen that belong to other runs of the profile
 		attempts    int
+		transient   *transientError
+		giveUp      = deadline.Add(maxPollOutage)
+		retry       = pollRetry{deadline: giveUp}
 	)
 	for {
 		attempts++
+		asked := time.Now()
 		rows, err := fetchHistoryPage(c, profileID, historyScanSize)
 		switch {
 		case err == nil:
@@ -680,13 +712,21 @@ func waitForHistoryWithVerdict(cmd *cobra.Command, c *api.ClientWithResponses, p
 			}
 		case errors.Is(err, errHistoryRowNotReady):
 			// Empty content[] — no row yet. Fall through to backoff.
+		case errors.As(err, &transient):
+			if err := retry.wait(cmd, "fetch the run's result", transient); err != nil {
+				return nil, fmt.Errorf("history lookup failed: %w", err)
+			}
+			deadline = deadline.Add(time.Since(asked))
+			continue
 		default:
-			// Persistent failure (401, 403, 500, network, decode
-			// error). Surface immediately. Retrying would just
+			// Persistent failure (401, 403, 404, decode error).
+			// Surface immediately. Retrying would just
 			// delay the same failure behind a misleading
 			// "no history row appeared within N" message.
 			return nil, fmt.Errorf("history lookup failed: %w", err)
 		}
+
+		retry = pollRetry{deadline: giveUp}
 
 		// If verdictTimeout=0 the caller opted out of waiting —
 		// return whatever the single attempt produced. Useful in
@@ -825,10 +865,10 @@ func fetchHistoryPage(c *api.ClientWithResponses, profileID int64, size int32) (
 	}
 	resp, err := c.ListHistoryWithResponse(ctx, params)
 	if err != nil {
-		return nil, err
+		return nil, &transientError{err: err}
 	}
-	if resp.StatusCode() >= 400 {
-		return nil, errorFromResponse(resp.StatusCode(), resp.Body)
+	if err := responseError(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
 	}
 	// /history returns Map<String,Object> on the server; decode into
 	// a Go map so we can pluck the verdict + numeric fields without

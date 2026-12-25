@@ -127,11 +127,21 @@ your CI script can branch:
 | Exit code | Meaning |
 |-----------|---------|
 | 0 | Passed: thresholds held, and the verdict was PASS or not in `--fail-on-verdict` |
-| 1 | HTTP / network / configuration error |
+| 1 | HTTP / network / configuration error, including a server that stays unreachable while waiting |
 | 2 | FAIL — one or more checks crossed the failure threshold |
 | 3 | WARN — one or more checks crossed the warn threshold |
 | 4 | NO_BASELINE — no baseline run designated for the profile |
 | 99 | Thresholds failed, including a run an `abortOnFail` threshold stopped early — see below |
+
+A brief error while waiting doesn't fail the step. A lost connection, a
+429 (the rate limit, which all pipelines of one account share) or a 5xx
+is retried, with a note on stderr, after the server's `Retry-After` or
+else after a growing delay that starts at `--poll-interval`. `tm` gives
+up when the server has given no usable answer for 5 minutes, or
+earlier when `--wait-timeout` (30 minutes by default) is up. It then
+exits 1, because the result is unknown; the run itself may still be
+going. The request that starts the run is never repeated, so a step
+can't start it twice.
 
 ### CI gating — fail the build on absolute limits (thresholds)
 
