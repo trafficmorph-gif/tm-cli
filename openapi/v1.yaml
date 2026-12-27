@@ -170,7 +170,7 @@ paths:
       - Profiles
       summary: Replace a profile's thresholds
       description: |-
-        Sets the profile's pass/fail thresholds and leaves every other field alone — the way to keep thresholds in a repository and apply them from CI without resending the whole profile. Body: `{"thresholds": [{"metric": "p95", "op": "<", "value": 200}]}`; `[]` removes them. A body without `thresholds` (e.g. a mistyped key) is rejected with 400 rather than read as `[]`. Metrics: `p50`, `p75`, `p95`, `p99` (ms), `errorRate` (percent), `avgRps`, `peakRps`, `checks` (percent of checks passed). Operators: `<`, `<=`, `>`, `>=`. Up to 20. A threshold can measure a follow-up `step` (not `avgRps`/`peakRps`), one `check`, and with `abortOnFail` stop the run as soon as it fails.
+        Sets the profile's pass/fail thresholds and leaves every other field alone — the way to keep thresholds in a repository and apply them from CI without resending the whole profile. Body: `{"thresholds": [{"metric": "p95", "op": "<", "value": 200}]}`; `[]` removes them. A body without `thresholds` (e.g. a mistyped key) is rejected with 400 rather than read as `[]`. Metrics: `p50`, `p75`, `p95`, `p99` (ms), `errorRate` (percent), `avgRps`, `peakRps`, `checks` (percent of checks passed), the request phases (`waiting`, `tls`, …, in ms), `bytesSent`, `bytesReceived`, and `custom`: a metric `name` the response script records. The last three kinds take a `stat`, e.g. `p95` or `total`. Operators: `<`, `<=`, `>`, `>=`. Up to 20. A threshold can measure a follow-up `step` (latency, `errorRate` and `checks`), one `check`, and with `abortOnFail` stop the run as soon as it fails.
 
         A run in progress keeps the thresholds it started with. A threshold whose metric has no data (e.g. a latency limit on a run where nothing got a response) fails.
       operationId: replaceThresholds
@@ -201,8 +201,7 @@ paths:
         "400":
           description: "Profile not found or not owned by this user, `thresholds`\
             \ missing, or a threshold is invalid. Body: `{\"error\": \"Threshold 2:\
-            \ unknown metric 'p90'. Use one of p50, p75, p95, p99, errorRate, avgRps,\
-            \ peakRps.\"}`."
+            \ unknown metric 'p90'. Use one of p50, p75, p95, …\"}`."
           content:
             '*/*':
               schema:
@@ -1036,20 +1035,6 @@ paths:
               $ref: "#/components/schemas/CaptureImportRemoteRequest"
         required: true
       responses:
-        "429":
-          description: "Imported from this source too recently. Body: `{\"error\"\
-            :\"Too many import stream requests for this source. Try again in N seconds.\"\
-            }`."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              style: simple
-              schema:
-                type: integer
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureImportResult"
         "400":
           description: "Invalid body (missing `sourceId` / `selections`, blank `path`,\
             \ a selection with blank `method` or `urlSkeleton`); source not found\
@@ -1065,6 +1050,20 @@ paths:
           description: "Import complete; response carries created-profile ids (with\
             \ the final, possibly auto-suffixed names), any selections skipped because\
             \ no group in the re-analysis matched, and non-fatal warnings."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureImportResult"
+        "429":
+          description: "Imported from this source too recently. Body: `{\"error\"\
+            :\"Too many import stream requests for this source. Try again in N seconds.\"\
+            }`."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
           content:
             '*/*':
               schema:
@@ -1130,6 +1129,13 @@ paths:
               $ref: "#/components/schemas/CaptureAnalyseRemoteRequest"
         required: true
       responses:
+        "200":
+          description: Analysis complete; response carries one group per detected
+            endpoint.
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureAnalysisResponse"
         "429":
           description: "Analysed from this source too recently. Body: `{\"error\"\
             :\"Too many analyse stream requests for this source. Try again in N seconds.\"\
@@ -1140,13 +1146,6 @@ paths:
               style: simple
               schema:
                 type: integer
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureAnalysisResponse"
-        "200":
-          description: Analysis complete; response carries one group per detected
-            endpoint.
           content:
             '*/*':
               schema:
@@ -2202,7 +2201,13 @@ components:
             \ requests per second sent, counted when dispatched whether or not a response\
             \ came back — they drop when a plan, profile or account limit throttles\
             \ the run, not when the target fails, so pair them with `errorRate`. `checks`:\
-            \ percent (0-100) of check evaluations that passed."
+            \ percent (0-100) of check evaluations that passed. `blocked`, `dns`,\
+            \ `connecting`, `tls`, `sending`, `waiting`, `receiving`: ms in that request\
+            \ phase, accurate to about 12%. `bytesSent`, `bytesReceived`: HTTP message\
+            \ bytes, counted as in the run's `httpStats`. Phases and bytes cover every\
+            \ request of the run, redirect hops and follow-ups included. `custom`:\
+            \ the metric `name` that the response script records with `metrics.count`,\
+            \ `trend`, `gauge` or `rate`."
           example: p95
           enum:
           - p50
@@ -2213,6 +2218,16 @@ components:
           - avgRps
           - peakRps
           - checks
+          - blocked
+          - dns
+          - connecting
+          - tls
+          - sending
+          - waiting
+          - receiving
+          - bytesSent
+          - bytesReceived
+          - custom
         op:
           type: string
           description: Comparison the metric must satisfy.
@@ -2224,15 +2239,16 @@ components:
           - '>='
         value:
           type: number
-          description: "Limit, in the metric's unit (ms, percent or requests/s)."
+          description: "Limit, in the metric's unit (ms, percent, requests/s, bytes\
+            \ or bytes/s; for `custom`, whatever the script records)."
           format: double
           example: 200
         step:
           type: string
           description: "Follow-up step to measure instead of the profile's own request.\
-            \ Not allowed with `avgRps`/`peakRps`. For `checks`, omit it to count\
-            \ every check, or give a step (`primary` for the profile's request) to\
-            \ count only that step's."
+            \ Only for latency, `errorRate` and `checks`. For `checks`, omit it to\
+            \ count every check, or give a step (`primary` for the profile's request)\
+            \ to count only that step's."
           example: checkout
         check:
           type: string
@@ -2241,15 +2257,32 @@ components:
         abortOnFail:
           type: boolean
           description: "Also check while the run is live and stop it as soon as this\
-            \ threshold fails. Not allowed with `avgRps`/`peakRps`. The run is recorded\
-            \ with `endReason: ABORTED` and fails its thresholds."
+            \ threshold fails. Not allowed with `avgRps`/`peakRps` or the stat `perSecond`;\
+            \ a `total` or `max` needs `<` or `<=`, as it only rises, and a `min`\
+            \ `>` or `>=`. The run is recorded with `endReason: ABORTED` and fails\
+            \ its thresholds."
         delayAbortSeconds:
           type: integer
           description: "With `abortOnFail`: seconds into the run before it may abort,\
             \ so warm-up noise doesn't stop it (0-3600, default 10). It also waits\
-            \ for at least 50 samples of the metric."
+            \ for at least 50 samples of the metric, except for a `total`, which can't\
+            \ come back under its limit."
           format: int32
           example: 30
+        stat:
+          type: string
+          description: "Which number of the metric to check. Phases: `p50`, `p95`\
+            \ (default) or `p99`. Bytes: `total` (default) or `perSecond`. `custom`\
+            \ requires one that fits how the script records the metric: `total` or\
+            \ `perSecond` for `metrics.count`; `avg`, `min`, `max`, `p50`, `p75`,\
+            \ `p95` or `p99` for `metrics.trend`; `last`, `min` or `max` for `metrics.gauge`;\
+            \ `percent` for `metrics.rate`. Not allowed with other metrics."
+          example: p95
+        name:
+          type: string
+          description: "`custom` only: the metric's name in the script. A metric the\
+            \ run never recorded has no data, so its threshold fails."
+          example: search_hits
       description: "Pass/fail criterion checked against a run's final metrics. A run\
         \ whose thresholds don't all hold is marked `thresholdStatus: FAIL`, and `tm\
         \ runs start --wait` exits 99. With `abortOnFail`, it is also checked about\
@@ -3179,6 +3212,12 @@ components:
           type: string
           description: "Why an aborted run stopped, e.g. `p95 was 812.4 ms (limit\
             \ < 500 ms)`."
+        customMetrics:
+          type: array
+          description: "The response script's own metrics so far, by name; empty when\
+            \ it recorded none."
+          items:
+            $ref: "#/components/schemas/CustomMetricResult"
       description: Live state of the profile's current run. `IDLE` when nothing is
         running; a finished run reports `COMPLETED` with its final counters until
         the profile is started or stopped again. Final metrics and the verdict land
@@ -3198,6 +3237,34 @@ components:
           type: integer
           format: int64
       description: Pass/fail counts of one check over a run.
+    CustomMetricResult:
+      type: object
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          description: "`counter`, `trend`, `gauge` or `rate`."
+        count:
+          type: integer
+          description: How many times the script recorded a value.
+          format: int64
+        values:
+          type: object
+          additionalProperties:
+            type: number
+            description: "The metric's numbers, by the `stat` a `custom` threshold\
+              \ uses: `total` and `perSecond` for a counter; `avg`, `min`, `max`,\
+              \ `p50`, `p75`, `p95` and `p99` for a trend (percentiles are accurate\
+              \ to about 2.5%); `last`, `min` and `max` for a gauge; `percent` (0-100)\
+              \ for a rate."
+            format: double
+          description: "The metric's numbers, by the `stat` a `custom` threshold uses:\
+            \ `total` and `perSecond` for a counter; `avg`, `min`, `max`, `p50`, `p75`,\
+            \ `p95` and `p99` for a trend (percentiles are accurate to about 2.5%);\
+            \ `last`, `min` and `max` for a gauge; `percent` (0-100) for a rate."
+      description: "A custom metric recorded by the run's response script with `metrics.count`,\
+        \ `metrics.trend`, `metrics.gauge` or `metrics.rate`."
     RunStatusBucket:
       type: object
       properties:

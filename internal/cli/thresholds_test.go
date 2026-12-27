@@ -170,6 +170,44 @@ func TestDescribeThreshold_NamesCheckAndStepAndMarksTheTrigger(t *testing.T) {
 	}
 }
 
+func TestDescribeThreshold_PhasesBytesAndCustomMetrics(t *testing.T) {
+	cases := map[string]string{
+		`{"metric": "waiting", "stat": "p95", "op": "<", "value": 300.0, "actual": 412.5}`:                    "waiting p95 < 300ms (actual 412.5ms)",
+		`{"metric": "bytesReceived", "stat": "total", "op": "<", "value": 5.0E9, "actual": 1.2E3}`:            "bytesReceived total < 5000000000 B (actual 1200 B)",
+		`{"metric": "bytesSent", "stat": "perSecond", "op": "<", "value": 100, "actual": 99.5}`:               "bytesSent perSecond < 100 B/s (actual 99.5 B/s)",
+		`{"metric": "custom", "name": "orders", "stat": "total", "op": ">=", "value": 100, "actual": null}`:   "custom orders total >= 100 (no data)",
+		`{"metric": "custom", "name": "orders", "stat": "perSecond", "op": ">", "value": 5, "actual": 2}`:     "custom orders perSecond > 5/s (actual 2/s)",
+		`{"metric": "custom", "name": "cached", "stat": "percent", "op": ">=", "value": 99, "actual": 99.26}`: "custom cached percent >= 99% (actual 99.26%)",
+		`{"metric": "custom", "name": "queue", "stat": "last", "op": ">", "value": -5, "actual": -7}`:         "custom queue last > -5 (actual -7)",
+	}
+	for raw, want := range cases {
+		if got := describeThreshold(decodeHistory(t, raw)); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestPrintHistorySummary_CustomMetrics(t *testing.T) {
+	var out bytes.Buffer
+	printCustomMetrics(&out, decodeHistory(t, `{"customMetrics": [
+		{"name": "cached", "type": "rate", "count": 4, "values": {"percent": 75.0}},
+		{"name": "orders", "type": "counter", "count": 40, "values": {"perSecond": 2.0, "total": 120.0}},
+		{"name": "took", "type": "trend", "count": 9, "values": {"p95": 80.5, "avg": 12.0, "min": 1.0382068136943871E-4, "max": 1234567.8}}]}`))
+	want := "Custom metrics:\n" +
+		"  cached  rate     percent 75%\n" +
+		"  orders  counter  total 120  perSecond 2/s\n" +
+		"  took    trend    avg 12  min 0.000103821  max 1234568  p95 80.5\n"
+	if got := out.String(); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	for _, none := range []string{`{}`, `{"customMetrics": null}`, `{"customMetrics": []}`} {
+		out.Reset()
+		if printCustomMetrics(&out, decodeHistory(t, none)); out.Len() > 0 {
+			t.Errorf("%s printed %q", none, out.String())
+		}
+	}
+}
+
 func TestResolveThresholdExit_AbortedRunExits99NamingTheTrigger(t *testing.T) {
 	err := resolveThresholdExit(decodeHistory(t, abortedRow))
 	ec, ok := err.(interface{ ExitCode() int })

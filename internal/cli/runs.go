@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -475,26 +476,32 @@ func describeThreshold(r map[string]interface{}) string {
 	return fmt.Sprintf("%s (%s)", thresholdCondition(r), thresholdActual(r))
 }
 
-// thresholdCondition is the threshold itself, e.g. "p95 of step checkout < 500ms".
+// thresholdCondition is the threshold itself, e.g. "p95 of step checkout < 500ms",
+// "waiting p95 < 300ms" or "custom orders total >= 100".
 func thresholdCondition(r map[string]interface{}) string {
 	metric, _ := r["metric"].(string)
 	op, _ := r["op"].(string)
 	label := metric
+	if name, _ := r["name"].(string); name != "" {
+		label += " " + name
+	}
+	if stat, _ := r["stat"].(string); stat != "" {
+		label += " " + stat
+	}
 	if check, _ := r["check"].(string); check != "" {
 		label += " of check " + check
 	}
 	if step, _ := r["step"].(string); step != "" {
 		label += " of step " + step
 	}
-	return fmt.Sprintf("%s %s %s%s", label, op, formatThresholdNumber(r["value"]), thresholdUnit(metric))
+	return fmt.Sprintf("%s %s %s%s", label, op, formatThresholdNumber(r["value"]), thresholdUnit(r))
 }
 
 // thresholdActual is what the run measured for it, e.g. "actual 812.4ms".
 func thresholdActual(r map[string]interface{}) string {
-	metric, _ := r["metric"].(string)
 	actual := "no data"
 	if a, ok := r["actual"]; ok && a != nil {
-		actual = "actual " + formatThresholdNumber(a) + thresholdUnit(metric)
+		actual = "actual " + formatThresholdNumber(a) + thresholdUnit(r)
 	}
 	if triggered, _ := r["triggeredAbort"].(bool); triggered {
 		actual += "; aborted the run"
@@ -520,14 +527,37 @@ func formatThresholdNumber(v interface{}) string {
 	}
 }
 
-func thresholdUnit(metric string) string {
+func thresholdUnit(r map[string]interface{}) string {
+	metric, _ := r["metric"].(string)
+	stat, _ := r["stat"].(string)
 	switch metric {
-	case "p50", "p75", "p95", "p99":
+	case "p50", "p75", "p95", "p99",
+		"blocked", "dns", "connecting", "tls", "sending", "waiting", "receiving":
 		return "ms"
 	case "errorRate", "checks":
 		return "%"
 	case "avgRps", "peakRps":
 		return " rps"
+	case "bytesSent", "bytesReceived":
+		if stat == "perSecond" {
+			return " B/s"
+		}
+		return " B"
+	case "custom":
+		return customStatUnit(stat)
+	default:
+		return ""
+	}
+}
+
+// customStatUnit is the unit of a custom metric's number, as far as it is
+// known: what the script records has a unit only its author knows.
+func customStatUnit(stat string) string {
+	switch stat {
+	case "percent":
+		return "%"
+	case "perSecond":
+		return "/s"
 	default:
 		return ""
 	}
@@ -1066,6 +1096,56 @@ func writeHistorySummary(out io.Writer, h map[string]interface{}) {
 		}
 	}
 	printCheckResults(out, h)
+	printCustomMetrics(out, h)
+}
+
+// customStats are the numbers a custom metric can have, in the order they
+// are printed; each type has some of them.
+var customStats = []string{"total", "perSecond", "percent", "last", "avg", "min", "max", "p50", "p75", "p95", "p99"}
+
+// formatMetricNumber keeps six significant digits of a fraction, and whole
+// numbers as they are: a trend's min and max are the recorded values
+// themselves, such as 5.382068136943871.
+func formatMetricNumber(v interface{}) string {
+	f, err := strconv.ParseFloat(formatThresholdNumber(v), 64)
+	if err != nil {
+		return formatThresholdNumber(v)
+	}
+	if f == math.Trunc(f) || math.Abs(f) >= 1e6 {
+		return strconv.FormatFloat(f, 'f', 0, 64)
+	}
+	short, _ := strconv.ParseFloat(strconv.FormatFloat(f, 'g', 6, 64), 64)
+	return strconv.FormatFloat(short, 'f', -1, 64)
+}
+
+// printCustomMetrics lists what the response script recorded with metrics.*,
+// e.g. "  orders  counter  total 120  perSecond 2/s". Prints nothing when it
+// recorded nothing.
+func printCustomMetrics(out io.Writer, h map[string]interface{}) {
+	raw, _ := h["customMetrics"].([]interface{})
+	tw := newTabWriter(out)
+	printed := false
+	for _, item := range raw {
+		m, _ := item.(map[string]interface{})
+		name, _ := m["name"].(string)
+		values, _ := m["values"].(map[string]interface{})
+		if name == "" || len(values) == 0 {
+			continue
+		}
+		if !printed {
+			fmt.Fprintln(out, "Custom metrics:")
+			printed = true
+		}
+		var numbers []string
+		for _, stat := range customStats {
+			if v, ok := values[stat]; ok && v != nil {
+				numbers = append(numbers, stat+" "+formatMetricNumber(v)+customStatUnit(stat))
+			}
+		}
+		metricType, _ := m["type"].(string)
+		fmt.Fprintf(tw, "  %s\t%s\t%s\n", name, metricType, strings.Join(numbers, "  "))
+	}
+	_ = tw.Flush()
 }
 
 // printCheckResults lists each check's pass rate and counts from the history

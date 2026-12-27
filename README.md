@@ -193,6 +193,32 @@ failing.
 | `errorRate` | % (0–100) | Requests with a non-2xx status or no response |
 | `avgRps` `peakRps` | requests/s | Requests sent, counted when dispatched whether or not a response came back. They drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. On profiles with `loadModel: USERS` they are the throughput the users achieve, so they also drop when the target slows down |
 | `checks` | % (0–100) | Check results that passed — see [Checks](#checks--assertions-on-every-response) |
+| `blocked` `dns` `connecting` `tls` `sending` `waiting` `receiving` | ms | Time in that phase of a request, accurate to about 12%. `stat`: `p95` (default), `p50` or `p99` |
+| `bytesSent` `bytesReceived` | bytes | HTTP message bytes. `stat`: `total` (default) or `perSecond` |
+| `custom` | the script's | A metric the response script records with `metrics.count`, `trend`, `gauge` or `rate`, by `name` and `stat` |
+
+Phases, bytes and custom metrics cover every request of the run, redirect
+hops and follow-ups included. A `total` starts over on every pass of a looping
+run, and leaves out responses that arrive after the run ended:
+
+```json
+{"thresholds": [
+  {"metric": "waiting",       "stat": "p99",  "op": "<",  "value": 300},
+  {"metric": "bytesReceived", "stat": "total", "op": "<", "value": 5000000000, "abortOnFail": true},
+  {"metric": "custom", "name": "cache_hit", "stat": "percent", "op": ">=", "value": 90}
+]}
+```
+
+`tm runs start --wait` lists what the script recorded:
+
+```
+Custom metrics:
+  cache_hit  rate     percent 93.4%
+  orders     counter  total 1250  perSecond 20.8/s
+```
+
+A custom metric that was never recorded has no data, so its threshold
+fails: have the script count 0 as well, `metrics.count('errors', bad ? 1 : 0)`.
 
 Operators are `<`, `<=`, `>`, `>=`; up to 20 thresholds per profile. A
 threshold whose metric has no data — a latency limit on a run where
@@ -265,9 +291,9 @@ A threshold can also carry:
 
 | Field | Meaning |
 |---|---|
-| `step` | Measure a follow-up step of the response script instead of the profile's own request. Not allowed with `avgRps` / `peakRps`. For a step, latency percentiles are taken over the whole run. With `checks`, omit it to count every check, or name a step (`primary` for the profile's own request) to count only that step's checks |
+| `step` | Measure a follow-up step of the response script instead of the profile's own request. Only for latency, `errorRate` and `checks`. For a step, latency percentiles are taken over the whole run. With `checks`, omit it to count every check, or name a step (`primary` for the profile's own request) to count only that step's checks |
 | `check` | `checks` only: measure the one check with this name |
-| `abortOnFail` | Also evaluate the threshold while the run is live, about once a second, and stop the run as soon as it fails. Not allowed with `avgRps` / `peakRps` |
+| `abortOnFail` | Also evaluate the threshold while the run is live, about once a second, and stop the run as soon as it fails. Not allowed with `avgRps` / `peakRps` or the stat `perSecond`; a `total` or `max` needs `<` or `<=`, as it only rises, and a `min` `>` or `>=` |
 | `delayAbortSeconds` | With `abortOnFail`: seconds into the run before it may abort, so warm-up noise doesn't stop it (0–3600, default 10) |
 
 ```json
@@ -279,7 +305,7 @@ A threshold can also carry:
 ```
 
 Besides the delay, an aborting threshold waits until its metric has at
-least 50 samples. A run it stops ends with status `COMPLETED`, but its
+least 50 samples (a `total` doesn't wait for them). A run it stops ends with status `COMPLETED`, but its
 history row has `endReason: ABORTED` and an `abortReason`, and its
 thresholds fail. `tm runs start --wait` returns as soon as the run
 stops, marks the threshold that stopped it (its `actual` is the value

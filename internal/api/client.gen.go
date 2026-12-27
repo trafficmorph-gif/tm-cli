@@ -388,14 +388,24 @@ func (e MetricsExportStatusState) Valid() bool {
 
 // Defines values for RunThresholdMetric.
 const (
-	AvgRps    RunThresholdMetric = "avgRps"
-	Checks    RunThresholdMetric = "checks"
-	ErrorRate RunThresholdMetric = "errorRate"
-	P50       RunThresholdMetric = "p50"
-	P75       RunThresholdMetric = "p75"
-	P95       RunThresholdMetric = "p95"
-	P99       RunThresholdMetric = "p99"
-	PeakRps   RunThresholdMetric = "peakRps"
+	AvgRps        RunThresholdMetric = "avgRps"
+	Blocked       RunThresholdMetric = "blocked"
+	BytesReceived RunThresholdMetric = "bytesReceived"
+	BytesSent     RunThresholdMetric = "bytesSent"
+	Checks        RunThresholdMetric = "checks"
+	Connecting    RunThresholdMetric = "connecting"
+	Custom        RunThresholdMetric = "custom"
+	Dns           RunThresholdMetric = "dns"
+	ErrorRate     RunThresholdMetric = "errorRate"
+	P50           RunThresholdMetric = "p50"
+	P75           RunThresholdMetric = "p75"
+	P95           RunThresholdMetric = "p95"
+	P99           RunThresholdMetric = "p99"
+	PeakRps       RunThresholdMetric = "peakRps"
+	Receiving     RunThresholdMetric = "receiving"
+	Sending       RunThresholdMetric = "sending"
+	Tls           RunThresholdMetric = "tls"
+	Waiting       RunThresholdMetric = "waiting"
 )
 
 // Valid indicates whether the value is a known member of the RunThresholdMetric enum.
@@ -403,7 +413,19 @@ func (e RunThresholdMetric) Valid() bool {
 	switch e {
 	case AvgRps:
 		return true
+	case Blocked:
+		return true
+	case BytesReceived:
+		return true
+	case BytesSent:
+		return true
 	case Checks:
+		return true
+	case Connecting:
+		return true
+	case Custom:
+		return true
+	case Dns:
 		return true
 	case ErrorRate:
 		return true
@@ -416,6 +438,14 @@ func (e RunThresholdMetric) Valid() bool {
 	case P99:
 		return true
 	case PeakRps:
+		return true
+	case Receiving:
+		return true
+	case Sending:
+		return true
+	case Tls:
+		return true
+	case Waiting:
 		return true
 	default:
 		return false
@@ -737,6 +767,9 @@ type ApiRunStatusResponse struct {
 	// CurrentRps Achieved RPS in the most recent bucket; null before the first bucket.
 	CurrentRps *float64 `json:"currentRps,omitempty"`
 
+	// CustomMetrics The response script's own metrics so far, by name; empty when it recorded none.
+	CustomMetrics *[]CustomMetricResult `json:"customMetrics,omitempty"`
+
 	// DownstreamSaturated Target p99 latency is approaching the request timeout (the target is the bottleneck).
 	DownstreamSaturated *bool    `json:"downstreamSaturated,omitempty"`
 	DurationSeconds     *float64 `json:"durationSeconds,omitempty"`
@@ -1036,6 +1069,19 @@ type CurvePoint struct {
 	T   *float64 `json:"t,omitempty"`
 }
 
+// CustomMetricResult A custom metric recorded by the run's response script with `metrics.count`, `metrics.trend`, `metrics.gauge` or `metrics.rate`.
+type CustomMetricResult struct {
+	// Count How many times the script recorded a value.
+	Count *int64  `json:"count,omitempty"`
+	Name  *string `json:"name,omitempty"`
+
+	// Type `counter`, `trend`, `gauge` or `rate`.
+	Type *string `json:"type,omitempty"`
+
+	// Values The metric's numbers, by the `stat` a `custom` threshold uses: `total` and `perSecond` for a counter; `avg`, `min`, `max`, `p50`, `p75`, `p95` and `p99` for a trend (percentiles are accurate to about 2.5%); `last`, `min` and `max` for a gauge; `percent` (0-100) for a rate.
+	Values *map[string]float64 `json:"values,omitempty"`
+}
+
 // Group defines model for Group.
 type Group struct {
 	AvgQps          *float64      `json:"avgQps,omitempty"`
@@ -1294,29 +1340,35 @@ type RunSummary struct {
 
 // RunThreshold Pass/fail criterion checked against a run's final metrics. A run whose thresholds don't all hold is marked `thresholdStatus: FAIL`, and `tm runs start --wait` exits 99. With `abortOnFail`, it is also checked about once a second while the run is live, and a breach stops the run early.
 type RunThreshold struct {
-	// AbortOnFail Also check while the run is live and stop it as soon as this threshold fails. Not allowed with `avgRps`/`peakRps`. The run is recorded with `endReason: ABORTED` and fails its thresholds.
+	// AbortOnFail Also check while the run is live and stop it as soon as this threshold fails. Not allowed with `avgRps`/`peakRps` or the stat `perSecond`; a `total` or `max` needs `<` or `<=`, as it only rises, and a `min` `>` or `>=`. The run is recorded with `endReason: ABORTED` and fails its thresholds.
 	AbortOnFail *bool `json:"abortOnFail,omitempty"`
 
 	// Check `checks` only: the name of one check to measure.
 	Check *string `json:"check,omitempty"`
 
-	// DelayAbortSeconds With `abortOnFail`: seconds into the run before it may abort, so warm-up noise doesn't stop it (0-3600, default 10). It also waits for at least 50 samples of the metric.
+	// DelayAbortSeconds With `abortOnFail`: seconds into the run before it may abort, so warm-up noise doesn't stop it (0-3600, default 10). It also waits for at least 50 samples of the metric, except for a `total`, which can't come back under its limit.
 	DelayAbortSeconds *int32 `json:"delayAbortSeconds,omitempty"`
 
-	// Metric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample (for a `step`, they are percentiles over the whole run). `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. `checks`: percent (0-100) of check evaluations that passed.
+	// Metric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample (for a `step`, they are percentiles over the whole run). `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. `checks`: percent (0-100) of check evaluations that passed. `blocked`, `dns`, `connecting`, `tls`, `sending`, `waiting`, `receiving`: ms in that request phase, accurate to about 12%. `bytesSent`, `bytesReceived`: HTTP message bytes, counted as in the run's `httpStats`. Phases and bytes cover every request of the run, redirect hops and follow-ups included. `custom`: the metric `name` that the response script records with `metrics.count`, `trend`, `gauge` or `rate`.
 	Metric *RunThresholdMetric `json:"metric,omitempty"`
+
+	// Name `custom` only: the metric's name in the script. A metric the run never recorded has no data, so its threshold fails.
+	Name *string `json:"name,omitempty"`
 
 	// Op Comparison the metric must satisfy.
 	Op *RunThresholdOp `json:"op,omitempty"`
 
-	// Step Follow-up step to measure instead of the profile's own request. Not allowed with `avgRps`/`peakRps`. For `checks`, omit it to count every check, or give a step (`primary` for the profile's request) to count only that step's.
+	// Stat Which number of the metric to check. Phases: `p50`, `p95` (default) or `p99`. Bytes: `total` (default) or `perSecond`. `custom` requires one that fits how the script records the metric: `total` or `perSecond` for `metrics.count`; `avg`, `min`, `max`, `p50`, `p75`, `p95` or `p99` for `metrics.trend`; `last`, `min` or `max` for `metrics.gauge`; `percent` for `metrics.rate`. Not allowed with other metrics.
+	Stat *string `json:"stat,omitempty"`
+
+	// Step Follow-up step to measure instead of the profile's own request. Only for latency, `errorRate` and `checks`. For `checks`, omit it to count every check, or give a step (`primary` for the profile's request) to count only that step's.
 	Step *string `json:"step,omitempty"`
 
-	// Value Limit, in the metric's unit (ms, percent or requests/s).
+	// Value Limit, in the metric's unit (ms, percent, requests/s, bytes or bytes/s; for `custom`, whatever the script records).
 	Value *float64 `json:"value,omitempty"`
 }
 
-// RunThresholdMetric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample (for a `step`, they are percentiles over the whole run). `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. `checks`: percent (0-100) of check evaluations that passed.
+// RunThresholdMetric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample (for a `step`, they are percentiles over the whole run). `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. `checks`: percent (0-100) of check evaluations that passed. `blocked`, `dns`, `connecting`, `tls`, `sending`, `waiting`, `receiving`: ms in that request phase, accurate to about 12%. `bytesSent`, `bytesReceived`: HTTP message bytes, counted as in the run's `httpStats`. Phases and bytes cover every request of the run, redirect hops and follow-ups included. `custom`: the metric `name` that the response script records with `metrics.count`, `trend`, `gauge` or `rate`.
 type RunThresholdMetric string
 
 // RunThresholdOp Comparison the metric must satisfy.
