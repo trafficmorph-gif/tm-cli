@@ -1035,6 +1035,20 @@ paths:
               $ref: "#/components/schemas/CaptureImportRemoteRequest"
         required: true
       responses:
+        "429":
+          description: "Imported from this source too recently. Body: `{\"error\"\
+            :\"Too many import stream requests for this source. Try again in N seconds.\"\
+            }`."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureImportResult"
         "400":
           description: "Invalid body (missing `sourceId` / `selections`, blank `path`,\
             \ a selection with blank `method` or `urlSkeleton`); source not found\
@@ -1050,20 +1064,6 @@ paths:
           description: "Import complete; response carries created-profile ids (with\
             \ the final, possibly auto-suffixed names), any selections skipped because\
             \ no group in the re-analysis matched, and non-fatal warnings."
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureImportResult"
-        "429":
-          description: "Imported from this source too recently. Body: `{\"error\"\
-            :\"Too many import stream requests for this source. Try again in N seconds.\"\
-            }`."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              style: simple
-              schema:
-                type: integer
           content:
             '*/*':
               schema:
@@ -1129,13 +1129,6 @@ paths:
               $ref: "#/components/schemas/CaptureAnalyseRemoteRequest"
         required: true
       responses:
-        "200":
-          description: Analysis complete; response carries one group per detected
-            endpoint.
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureAnalysisResponse"
         "429":
           description: "Analysed from this source too recently. Body: `{\"error\"\
             :\"Too many analyse stream requests for this source. Try again in N seconds.\"\
@@ -1146,6 +1139,13 @@ paths:
               style: simple
               schema:
                 type: integer
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureAnalysisResponse"
+        "200":
+          description: Analysis complete; response carries one group per detected
+            endpoint.
           content:
             '*/*':
               schema:
@@ -1354,8 +1354,10 @@ paths:
       description: "Returns the in-flight run's progress: status, elapsed time, requests\
         \ sent, response-code counts, current RPS and the last minute of 5-second\
         \ buckets (RPS, outcome ratios, latency percentiles). Poll this instead of\
-        \ subscribing to the WebSocket. `IDLE` when nothing is running; once a run\
-        \ finishes, its final metrics and verdict are in `/api/v1/history`."
+        \ subscribing to the WebSocket. `IDLE` when nothing is running. A run that\
+        \ has sent everything stays `RUNNING` until its last responses are in, about\
+        \ 30 seconds at most; once a run finishes, its final metrics and verdict are\
+        \ in `/api/v1/history`."
       operationId: getRunStatus
       parameters:
       - name: id

@@ -133,6 +133,10 @@ your CI script can branch:
 | 4 | NO_BASELINE — no baseline run designated for the profile |
 | 99 | Thresholds failed, including a run an `abortOnFail` threshold stopped early — see below |
 
+A run that has sent everything stays `RUNNING` until its last responses are
+in, about 30 s at most, so the results include them. Leave room for that in
+`--wait-timeout`.
+
 A brief error while waiting doesn't fail the step. A lost connection, a
 429 (the rate limit, which all pipelines of one account share) or a 5xx
 is retried, with a note on stderr, after the server's `Retry-After` or
@@ -199,7 +203,7 @@ failing.
 
 Phases, bytes and custom metrics cover every request of the run, redirect
 hops and follow-ups included. A `total` starts over on every pass of a looping
-run, and leaves out responses that arrive after the run ended:
+run:
 
 ```json
 {"thresholds": [
