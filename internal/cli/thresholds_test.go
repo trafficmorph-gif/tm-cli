@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -335,5 +336,25 @@ func TestRunsStartWait_AbortedRunExits99UnlessNoThresholds(t *testing.T) {
 	}
 	if !strings.Contains(out, "Aborted:") || !strings.Contains(out, "Thresholds:   FAIL") {
 		t.Errorf("--no-thresholds should still report the abort and thresholds:\n%s", out)
+	}
+}
+
+func TestResolveIncompleteExit_FailsARunThatLostItsAgents(t *testing.T) {
+	const lost = `"endReason": "ABORTED", "abortReason": "lost an agent in region eu-west, 6 of 9 iterations done"`
+	passed := `, "thresholdResults": [{"metric": "p95", "op": "<", "value": 500, "actual": 20, "passed": true}]`
+	for _, row := range []string{`{"iterations": 9, ` + lost + `}`, `{"iterations": 9, ` + lost + passed + `}`} {
+		err := resolveIncompleteExit(decodeHistory(t, row))
+		if err == nil || !strings.Contains(err.Error(), "6 of 9 iterations done") {
+			t.Errorf("%s: got %v, want the reason", row, err)
+		}
+		var coded *exitCodeError
+		if errors.As(err, &coded) {
+			t.Errorf("%s: exits %d, want the general 1", row, coded.ExitCode())
+		}
+	}
+	for _, row := range []string{abortedRow, `{"iterations": 9, "endReason": "COMPLETED", "totalRequests": 6}`} {
+		if err := resolveIncompleteExit(decodeHistory(t, row)); err != nil {
+			t.Errorf("%s: got %v, want nil", row, err)
+		}
 	}
 }

@@ -661,6 +661,9 @@ type ApiProfileRequest struct {
 	// InterpolationMode How RPS is interpolated between curve points: `SPLINE` (smooth) or `LINEAR`. Null keeps the current mode (`SPLINE` for new profiles).
 	InterpolationMode *ApiProfileRequestInterpolationMode `json:"interpolationMode,omitempty"`
 
+	// Iterations Ends a run once it has done this many iterations (1-10000000), or at `duration` if that comes first; such a run doesn't `loop`. An iteration is one request with its redirects and follow-ups. `0` removes the limit; null keeps the current value (no limit for new profiles).
+	Iterations *int32 `json:"iterations,omitempty"`
+
 	// LoadModel What the curve's y means: `RPS` (requests per second, sent regardless of response times) or `USERS` (concurrent users; each sends a request, waits for it and its follow-up chain, pauses for the think time, and repeats, so throughput follows from the target's speed). Users are capped by the account's max RPS. Null keeps the current model (`RPS` for new profiles).
 	LoadModel *ApiProfileRequestLoadModel  `json:"loadModel,omitempty"`
 	Loop      *bool                        `json:"loop,omitempty"`
@@ -726,6 +729,7 @@ type ApiProfileResponse struct {
 	Id                *int64                         `json:"id,omitempty"`
 	InitScript        *string                        `json:"initScript,omitempty"`
 	InterpolationMode *string                        `json:"interpolationMode,omitempty"`
+	Iterations        *int32                         `json:"iterations,omitempty"`
 	LoadModel         *string                        `json:"loadModel,omitempty"`
 	Loop              *bool                          `json:"loop,omitempty"`
 	Name              *string                        `json:"name,omitempty"`
@@ -746,6 +750,9 @@ type ApiProfileResponse struct {
 
 // ApiRunStartRequest Optional per-run settings. The whole body may be omitted.
 type ApiRunStartRequest struct {
+	// Iterations Ends this run once it has done this many iterations (1-10000000), or at the profile's `duration` if that comes first. Omitted: the profile's `iterations`. `0`: no limit for this run.
+	Iterations *int32 `json:"iterations,omitempty"`
+
 	// Region Dispatch region code for this run (see `GET /api/v1/regions`). Omitted or blank: the profile's default `region` (local when unset). Pass `local` to force in-process dispatch.
 	Region *string `json:"region,omitempty"`
 
@@ -777,15 +784,18 @@ type ApiRunStatusResponse struct {
 	// ElapsedSeconds Seconds of the RPS curve played so far (paused time excluded).
 	ElapsedSeconds *float64 `json:"elapsedSeconds,omitempty"`
 
-	// EndReason Once the run has ended: `COMPLETED`, or `ABORTED` when an `abortOnFail` threshold stopped it. Null while it runs.
+	// EndReason Once the run has ended: `COMPLETED`, or `ABORTED` when an `abortOnFail` threshold stopped it or its agents were lost before their `iterations` were done. Null while it runs.
 	EndReason *ApiRunStatusResponseEndReason `json:"endReason,omitempty"`
 
 	// FlakyDispatch A sustained share of dispatch batches are failing (agent or network).
 	FlakyDispatch *bool `json:"flakyDispatch,omitempty"`
 
 	// GeneratorSaturated The load generator can't fire ticks at the configured rate (CPU-bound).
-	GeneratorSaturated *bool  `json:"generatorSaturated,omitempty"`
-	ProfileId          *int64 `json:"profileId,omitempty"`
+	GeneratorSaturated *bool `json:"generatorSaturated,omitempty"`
+
+	// Iterations The run's iteration limit; it ends once `requestsSent` reaches it, or at `durationSeconds` if that comes first. Null when it has none.
+	Iterations *int32 `json:"iterations,omitempty"`
+	ProfileId  *int64 `json:"profileId,omitempty"`
 
 	// RecentBuckets Most recent 5-second buckets, oldest first (at most 12, i.e. one minute).
 	RecentBuckets *[]RunStatusBucket `json:"recentBuckets,omitempty"`
@@ -820,7 +830,7 @@ type ApiRunStatusResponse struct {
 	TargetUsers *int32 `json:"targetUsers,omitempty"`
 }
 
-// ApiRunStatusResponseEndReason Once the run has ended: `COMPLETED`, or `ABORTED` when an `abortOnFail` threshold stopped it. Null while it runs.
+// ApiRunStatusResponseEndReason Once the run has ended: `COMPLETED`, or `ABORTED` when an `abortOnFail` threshold stopped it or its agents were lost before their `iterations` were done. Null while it runs.
 type ApiRunStatusResponseEndReason string
 
 // ApiRunStatusResponseStatus defines model for ApiRunStatusResponse.Status.

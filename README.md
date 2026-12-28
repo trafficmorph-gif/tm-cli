@@ -127,7 +127,7 @@ your CI script can branch:
 | Exit code | Meaning |
 |-----------|---------|
 | 0 | Passed: thresholds held, and the verdict was PASS or not in `--fail-on-verdict` |
-| 1 | HTTP / network / configuration error, including a server that stays unreachable while waiting |
+| 1 | HTTP / network / configuration error, including a server that stays unreachable while waiting; or the run lost its dispatch agents before its `--iterations` were done |
 | 2 | FAIL — one or more checks crossed the failure threshold |
 | 3 | WARN — one or more checks crossed the warn threshold |
 | 4 | NO_BASELINE — no baseline run designated for the profile |
@@ -146,6 +146,29 @@ earlier when `--wait-timeout` (30 minutes by default) is up. It then
 exits 1, because the result is unknown; the run itself may still be
 going. The request that starts the run is never repeated, so a step
 can't start it twice.
+
+### Short checks — a set number of requests
+
+```bash
+tm runs start 42 --wait --iterations 20 --poll-interval 1s
+```
+
+ends the run once it has done 20 iterations, or at the profile's duration if
+that comes first. An iteration is one request with its redirects and
+follow-ups. The limit is for this run only and overrides the profile's own
+`iterations`; `--iterations 0` runs without one. The output shows how far the
+run got:
+
+```
+Total reqs:   20 of 20 iterations
+```
+
+Running out of time first is not a failure by itself. Losing dispatch agents
+before they were done is: the run is recorded as `ABORTED` and `tm` exits 1.
+A short run also gets the verdict `NO_BASELINE`, because a comparison needs 30
+seconds and 1,000 requests, so gate short checks with thresholds. `tm` refuses
+the flag on a server that doesn't support it, which would run the whole
+profile instead.
 
 ### CI gating — fail the build on absolute limits (thresholds)
 

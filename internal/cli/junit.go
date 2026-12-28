@@ -264,7 +264,7 @@ func junitTimes(history map[string]interface{}) (string, string) {
 func junitRunProperties(history map[string]interface{}) *junitProperties {
 	var out []junitProperty
 	for _, key := range []string{"id", "runId", "profileId", "region", "endReason", "thresholdStatus", "autoVerdict",
-		"totalRequests", "totalErrors", "avgRps", "peakRps"} {
+		"totalRequests", "iterations", "totalErrors", "avgRps", "peakRps"} {
 		value, ok := history[key]
 		if !ok || value == nil || value == "" {
 			continue

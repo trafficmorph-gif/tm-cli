@@ -110,7 +110,7 @@ paths:
 
         Name uniqueness is NOT enforced server-side: PUT will happily produce a duplicate-named pair under the same user. Subsequent name-keyed operations (POST `/profiles` upsert) would then resolve to the most-recently-created duplicate, which is rarely what the caller wanted. Clients that care about uniqueness (e.g. the MCP server's `tm_update_profile`) should pre-flight a `GET /profiles` and reject renames that would collide.
 
-        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds`, `checks`, `httpOptions` and `body` keep their stored values when omitted; every other field is replaced from the body.
+        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `iterations`, `thresholds`, `checks`, `httpOptions` and `body` keep their stored values when omitted; every other field is replaced from the body.
       operationId: updateProfile
       parameters:
       - name: id
@@ -592,7 +592,7 @@ paths:
 
         If the request body includes a `schedule` block, a `ScheduledRun` is created or replaced in the same logical transaction.
 
-        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds`, `checks`, `httpOptions` and `body` keep their stored values when omitted (null); every other field is replaced from the body.
+        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `iterations`, `thresholds`, `checks`, `httpOptions` and `body` keep their stored values when omitted (null); every other field is replaced from the body.
       operationId: createProfile
       requestBody:
         content:
@@ -655,7 +655,8 @@ paths:
         api\"` so it can be distinguished from UI- and schedule-triggered runs in\
         \ history. Enforces the user's request-usage quota before starting. Dispatched\
         \ from the profile's default `region` (local when unset), like web-UI and\
-        \ scheduled runs. To pick another region or add history tags, use `POST /runs`."
+        \ scheduled runs. To pick another region, add history tags or limit the iterations,\
+        \ use `POST /runs`."
       operationId: start
       parameters:
       - name: id
@@ -695,10 +696,11 @@ paths:
       tags:
       - Runs
       summary: Start a run with per-run options
-      description: "Same as `POST /start`, plus an optional dispatch `region` and\
-        \ history `tags` for this run. Without a body it behaves exactly like `/start`:\
-        \ the profile's default region, no tags. (A separate operation so the existing\
-        \ `start` signature in generated clients stays unchanged.)"
+      description: "Same as `POST /start`, plus an optional dispatch `region`, history\
+        \ `tags` and iteration limit (`iterations`) for this run. Without a body it\
+        \ behaves exactly like `/start`: the profile's default region and iteration\
+        \ limit, no tags. (A separate operation so the existing `start` signature\
+        \ in generated clients stays unchanged.)"
       operationId: startRun
       parameters:
       - name: id
@@ -721,15 +723,16 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/TrafficRunControlResponse"
-        "400":
-          description: "Same causes as `/start`, plus an unknown or plan-restricted\
-            \ `region` and invalid `tags`. Body: `{\"error\":\"<reason>\"}`."
+        "200":
+          description: Run started; response carries the run id and current status.
           content:
             '*/*':
               schema:
                 $ref: "#/components/schemas/TrafficRunControlResponse"
-        "200":
-          description: Run started; response carries the run id and current status.
+        "400":
+          description: "Same causes as `/start`, plus an unknown or plan-restricted\
+            \ `region` and invalid `tags` or `iterations`. Body: `{\"error\":\"<reason>\"\
+            }`."
           content:
             '*/*':
               schema:
@@ -1035,6 +1038,17 @@ paths:
               $ref: "#/components/schemas/CaptureImportRemoteRequest"
         required: true
       responses:
+        "400":
+          description: "Invalid body (missing `sourceId` / `selections`, blank `path`,\
+            \ a selection with blank `method` or `urlSkeleton`); source not found\
+            \ or owned by another user (`{\"error\":\"Capture source not found\"}`);\
+            \ the file could not be opened (`{\"error\":\"Failed to open remote stream:\
+            \ <reason>\"}`); the capture failed to re-parse; or the per-user profile\
+            \ limit was reached. Body: `{\"error\":\"<reason>\"}`."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureImportResult"
         "429":
           description: "Imported from this source too recently. Body: `{\"error\"\
             :\"Too many import stream requests for this source. Try again in N seconds.\"\
@@ -1045,17 +1059,6 @@ paths:
               style: simple
               schema:
                 type: integer
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureImportResult"
-        "400":
-          description: "Invalid body (missing `sourceId` / `selections`, blank `path`,\
-            \ a selection with blank `method` or `urlSkeleton`); source not found\
-            \ or owned by another user (`{\"error\":\"Capture source not found\"}`);\
-            \ the file could not be opened (`{\"error\":\"Failed to open remote stream:\
-            \ <reason>\"}`); the capture failed to re-parse; or the per-user profile\
-            \ limit was reached. Body: `{\"error\":\"<reason>\"}`."
           content:
             '*/*':
               schema:
@@ -1129,20 +1132,6 @@ paths:
               $ref: "#/components/schemas/CaptureAnalyseRemoteRequest"
         required: true
       responses:
-        "429":
-          description: "Analysed from this source too recently. Body: `{\"error\"\
-            :\"Too many analyse stream requests for this source. Try again in N seconds.\"\
-            }`."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              style: simple
-              schema:
-                type: integer
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureAnalysisResponse"
         "200":
           description: Analysis complete; response carries one group per detected
             endpoint.
@@ -1157,6 +1146,20 @@ paths:
             }`, e.g. missing file, path outside the source's root, authentication\
             \ failure, file over the size cap); or the capture failed to parse. Body:\
             \ `{\"error\":\"<reason>\"}`."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureAnalysisResponse"
+        "429":
+          description: "Analysed from this source too recently. Body: `{\"error\"\
+            :\"Too many analyse stream requests for this source. Try again in N seconds.\"\
+            }`."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
           content:
             '*/*':
               schema:
@@ -1423,7 +1426,7 @@ paths:
       description: |-
         Returns the profile as a `trafficmorph-profile-v1` document, the same file the web UI's Export button downloads. Feed it to `POST /profiles/import` to restore it or copy it to another account.
 
-        Fields: `_format`, `name`, `duration`, `loop`, `endpointUrl`, `httpMethod`, `requestPayload`, `requestHeaders`, `points`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `thresholds`, `responseScript`, `callbackUrl`, `readinessUrl`, `autoAlertEnabled`, `autoAlertMinSeverity`, `autoAlertCooldownMinutes`, `autoAlertRecipients`, and `schedule` (`mode`, `timezone`, `notifyEmails`, `slots`) only when the profile has one.
+        Fields: `_format`, `name`, `duration`, `loop`, `endpointUrl`, `httpMethod`, `requestPayload`, `requestHeaders`, `points`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `iterations`, `thresholds`, `responseScript`, `callbackUrl`, `readinessUrl`, `autoAlertEnabled`, `autoAlertMinSeverity`, `autoAlertCooldownMinutes`, `autoAlertRecipients`, and `schedule` (`mode`, `timezone`, `notifyEmails`, `slots`) only when the profile has one.
 
         Not included: the profile id, `initScript`, `cleanupScript`, `variablesSetIds`, `region` and the callback secret. Use `GET /profiles/{id}` for the full profile.
       operationId: exportProfile
@@ -1437,6 +1440,13 @@ paths:
           format: int64
         example: 42
       responses:
+        "200":
+          description: The portable document.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
         "400":
           description: "Profile not found or not owned by this user. Body: `{\"error\"\
             :\"Profile not found\"}`."
@@ -1446,13 +1456,6 @@ paths:
                 type: object
                 additionalProperties:
                   type: object
-        "200":
-          description: The portable document.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
   /api/v1/history:
     get:
       tags:
@@ -1725,6 +1728,21 @@ paths:
           format: int32
           default: 100
       responses:
+        "429":
+          description: "Listed this source too recently. Body: `{\"error\":\"Too many\
+            \ list files requests for this source. Try again in N seconds.\"}`."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaptureSourceFile"
         "200":
           description: "Matching files, newest first; may be empty."
           content:
@@ -1738,21 +1756,6 @@ paths:
             Capture source not found\"}`), or the remote listing failed (`{\"error\"\
             :\"Failed to list files: <reason>\"}`, e.g. authentication failure, unreachable\
             \ host, missing directory or bucket)."
-          content:
-            '*/*':
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/CaptureSourceFile"
-        "429":
-          description: "Listed this source too recently. Body: `{\"error\":\"Too many\
-            \ list files requests for this source. Try again in N seconds.\"}`."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              style: simple
-              schema:
-                type: integer
           content:
             '*/*':
               schema:
@@ -1971,6 +1974,15 @@ components:
           description: "USERS mode: longest pause between a user's iterations, in\
             \ ms (0-60000); each pause is picked uniformly between the two. Null keeps\
             \ the current value."
+          format: int32
+        iterations:
+          maximum: 10000000
+          minimum: 0
+          type: integer
+          description: "Ends a run once it has done this many iterations (1-10000000),\
+            \ or at `duration` if that comes first; such a run doesn't `loop`. An\
+            \ iteration is one request with its redirects and follow-ups. `0` removes\
+            \ the limit; null keeps the current value (no limit for new profiles)."
           format: int32
         thresholds:
           type: array
@@ -2399,6 +2411,9 @@ components:
         thinkTimeMaxMs:
           type: integer
           format: int32
+        iterations:
+          type: integer
+          format: int32
         thresholds:
           type: array
           items:
@@ -2817,6 +2832,14 @@ components:
             description: "Tags stored on the run's history row, e.g. a release or\
               \ commit id; filter with `GET /api/v1/history?tag=`. Normalized to lowercase\
               \ `[a-z0-9._-]`. At most 20 tags of 60 characters."
+        iterations:
+          maximum: 10000000
+          minimum: 0
+          type: integer
+          description: "Ends this run once it has done this many iterations (1-10000000),\
+            \ or at the profile's `duration` if that comes first. Omitted: the profile's\
+            \ `iterations`. `0`: no limit for this run."
+          format: int32
       description: Optional per-run settings. The whole body may be omitted.
     ImportTrafficProfileResponse:
       type: object
@@ -3206,7 +3229,8 @@ components:
         endReason:
           type: string
           description: "Once the run has ended: `COMPLETED`, or `ABORTED` when an\
-            \ `abortOnFail` threshold stopped it. Null while it runs."
+            \ `abortOnFail` threshold stopped it or its agents were lost before their\
+            \ `iterations` were done. Null while it runs."
           enum:
           - COMPLETED
           - ABORTED
@@ -3220,6 +3244,11 @@ components:
             \ it recorded none."
           items:
             $ref: "#/components/schemas/CustomMetricResult"
+        iterations:
+          type: integer
+          description: "The run's iteration limit; it ends once `requestsSent` reaches\
+            \ it, or at `durationSeconds` if that comes first. Null when it has none."
+          format: int32
       description: Live state of the profile's current run. `IDLE` when nothing is
         running; a finished run reports `COMPLETED` with its final counters until
         the profile is started or stopped again. Final metrics and the verdict land

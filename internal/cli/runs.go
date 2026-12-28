@@ -136,6 +136,7 @@ type runsStartFlags struct {
 	tags           []string
 	noThresholds   bool
 	junit          string
+	iterations     int32
 }
 
 var runsStart runsStartFlags
@@ -157,7 +158,7 @@ func newRunsCmd() *cobra.Command {
 // Behavior:
 //
 //   - Without --wait: POSTs /api/v1/profiles/{id}/start (or /runs when
-//     --region / --tag are set) and prints the resulting status. Exits
+//     --region / --tag / --iterations are set) and prints the resulting status. Exits
 //     0 on a 2xx; non-zero on any error.
 //   - With --wait: polls /api/v1/profiles/{id} every --poll-interval
 //     until the run leaves RUNNING/PAUSED, then fetches the latest
@@ -204,6 +205,9 @@ A threshold with abortOnFail stops the run as soon as it fails. --wait then
 returns early: the run ends COMPLETED but its history row says ABORTED and why,
 its thresholds fail, and it exits 99 like any other threshold failure.
 
+A run with an iteration limit that lost its agents before they were done is also
+ABORTED. No threshold judges such a run: it exits 1, or 99 if one failed as well.
+
 --junit writes the outcome as JUnit XML for a CI system to show: one test case
 per threshold, one for the verdict, one for the run itself. It has a failure or
 an error exactly when the command exits non-zero, and is written then too.
@@ -238,6 +242,8 @@ Exit codes:
 		`Dispatch region for this run (default: the profile's default region; "local" forces in-process dispatch)`)
 	cmd.Flags().StringSliceVar(&runsStart.tags, "tag", nil,
 		"Tag for the run's history row, e.g. a commit SHA; repeat or comma-separate for several (max 20)")
+	cmd.Flags().Int32Var(&runsStart.iterations, "iterations", 0,
+		"End the run once it has done this many iterations, i.e. requests with their redirects and follow-ups, or at the profile's duration if that comes first (default: the profile's own limit; 0 means none)")
 	cmd.Flags().BoolVar(&runsStart.noThresholds, "no-thresholds", false,
 		"Report the profile's thresholds but don't exit 99 when they fail (--wait only)")
 	cmd.Flags().StringVar(&runsStart.junit, "junit", "",
@@ -245,10 +251,10 @@ Exit codes:
 	return cmd
 }
 
-// startRun POSTs /start, or /runs when a region or tags are given, so a
-// plain start keeps working against servers that predate /runs.
-func startRun(ctx context.Context, c *api.ClientWithResponses, id int64, region string, tags []string) (int, []byte, error) {
-	if region == "" && len(tags) == 0 {
+// startRun POSTs /start, or /runs when a region, tags or an iteration limit
+// are given, so a plain start keeps working against servers that predate /runs.
+func startRun(ctx context.Context, c *api.ClientWithResponses, id int64, region string, tags []string, iterations *int32) (int, []byte, error) {
+	if region == "" && len(tags) == 0 && iterations == nil {
 		resp, err := c.StartWithResponse(ctx, id)
 		if err != nil {
 			return 0, nil, err
@@ -262,6 +268,7 @@ func startRun(ctx context.Context, c *api.ClientWithResponses, id int64, region 
 	if len(tags) > 0 {
 		body.Tags = &tags
 	}
+	body.Iterations = iterations
 	resp, err := c.StartRunWithResponse(ctx, id, body)
 	if err != nil {
 		return 0, nil, err
@@ -288,12 +295,41 @@ func runStart(cmd *cobra.Command, args []string) error {
 	return report.finish(startAndGate(cmd, args, report))
 }
 
+// maxIterations is the server's upper bound for a run's iteration limit.
+const maxIterations = 10_000_000
+
+// requireIterationsSupport refuses --iterations on a server that doesn't know
+// it: such a server ignores the option and would send the whole profile's
+// traffic instead of a few requests. Newer ones show the setting on every profile.
+func requireIterationsSupport(c *api.ClientWithResponses, id int64) error {
+	ctx, cancel := shortCtx()
+	defer cancel()
+	resp, err := c.GetProfileWithResponse(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := responseError(resp.HTTPResponse, resp.Body); err != nil {
+		return err
+	}
+	var profile api.ApiProfileResponse
+	if err := json.Unmarshal(resp.Body, &profile); err != nil {
+		return fmt.Errorf("decode profile: %w", err)
+	}
+	if profile.Iterations == nil {
+		return fmt.Errorf("this TrafficMorph server doesn't support --iterations and would run the profile for its whole duration; update the server or leave the flag out")
+	}
+	return nil
+}
+
 // startAndGate starts the run and, with --wait, turns its result into the
 // exit decision. report, when not nil, gets the run's history row.
 func startAndGate(cmd *cobra.Command, args []string, report *junitReport) error {
 	id, err := parseInt64(args[0])
 	if err != nil {
 		return fmt.Errorf("invalid profile id %q: %w", args[0], err)
+	}
+	if runsStart.iterations < 0 || runsStart.iterations > maxIterations {
+		return fmt.Errorf("--iterations must be 0-%d, got %d", maxIterations, runsStart.iterations)
 	}
 	if runsStart.failOnVerdict != "" {
 		if !runsStart.wait {
@@ -315,6 +351,14 @@ func startAndGate(cmd *cobra.Command, args []string, report *junitReport) error 
 		api.WithRequestEditorFn(apiKeyRequestEditor(config.APIKey)))
 	if err != nil {
 		return err
+	}
+
+	var iterations *int32
+	if cmd.Flags().Changed("iterations") {
+		if err := requireIterationsSupport(c, id); err != nil {
+			return err
+		}
+		iterations = &runsStart.iterations
 	}
 
 	// Phase 0 (--wait only): snapshot the top history id BEFORE
@@ -339,7 +383,7 @@ func startAndGate(cmd *cobra.Command, args []string, report *junitReport) error 
 	// — it sets up state then returns immediately.
 	startCtx, cancel := shortCtx()
 	defer cancel()
-	status, body, err := startRun(startCtx, c, id, runsStart.region, runsStart.tags)
+	status, body, err := startRun(startCtx, c, id, runsStart.region, runsStart.tags, iterations)
 	if err != nil {
 		return err
 	}
@@ -406,6 +450,10 @@ func startAndGate(cmd *cobra.Command, args []string, report *junitReport) error 
 		printHistorySummary(cmd, history)
 	}
 
+	if err := resolveIncompleteExit(history); err != nil {
+		return err
+	}
+
 	// Thresholds before the verdict: they are the profile's own absolute
 	// limits, so a run that breaks them fails the build regardless of how it
 	// compares with the baseline.
@@ -453,6 +501,23 @@ func resolveThresholdExit(history map[string]interface{}) error {
 func isAborted(history map[string]interface{}) bool {
 	reason, _ := history["endReason"].(string)
 	return strings.EqualFold(reason, "ABORTED")
+}
+
+// resolveIncompleteExit fails the build when the run lost agents before its
+// iterations were done. No threshold broke, but the numbers cover only a part
+// of the run, so nothing should pass on them. It exits 1, like other failures
+// to get a result, also with --no-thresholds.
+func resolveIncompleteExit(history map[string]interface{}) error {
+	if !isAborted(history) || countValue(history["iterations"]) <= 0 {
+		return nil
+	}
+	for _, r := range thresholdResults(history) {
+		if passed, _ := r["passed"].(bool); !passed {
+			return nil // a threshold's failure says more
+		}
+	}
+	reason, _ := history["abortReason"].(string)
+	return fmt.Errorf("the run is incomplete: %s", reason)
 }
 
 // thresholdResults extracts the per-threshold results from a history row,
@@ -1068,10 +1133,24 @@ func printHistorySummary(cmd *cobra.Command, h map[string]interface{}) {
 	writeHistorySummary(cmd.OutOrStdout(), h)
 }
 
+// iterationsNote is " of N iterations" for a run with an iteration limit, and
+// says so when it ended before it had done them all.
+func iterationsNote(h map[string]interface{}) string {
+	limit := countValue(h["iterations"])
+	if limit <= 0 {
+		return ""
+	}
+	note := fmt.Sprintf(" of %d iterations", limit)
+	if countValue(h["totalRequests"]) < limit {
+		note += " (the run ended first)"
+	}
+	return note
+}
+
 func writeHistorySummary(out io.Writer, h map[string]interface{}) {
 	fmt.Fprintf(out, "Run id:       %v\n", h["id"])
 	fmt.Fprintf(out, "Verdict:      %v\n", h["autoVerdict"])
-	fmt.Fprintf(out, "Total reqs:   %v\n", h["totalRequests"])
+	fmt.Fprintf(out, "Total reqs:   %v%s\n", h["totalRequests"], iterationsNote(h))
 	fmt.Fprintf(out, "Total errors: %v\n", h["totalErrors"])
 	fmt.Fprintf(out, "Avg RPS:      %v\n", h["avgRps"])
 	fmt.Fprintf(out, "Peak RPS:     %v\n", h["peakRps"])

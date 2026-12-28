@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -619,7 +620,7 @@ func TestStartRun_PlainStartUsesStartEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	status, body, err := startRun(context.Background(), c, 42, "", nil)
+	status, body, err := startRun(context.Background(), c, 42, "", nil, nil)
 	if err != nil || status != 200 {
 		t.Fatalf("status=%d err=%v", status, err)
 	}
@@ -646,7 +647,7 @@ func TestStartRun_RegionAndTagsUseRunsEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := startRun(context.Background(), c, 42, "eu-west-1", []string{"abc123", "release-7"}); err != nil {
+	if _, _, err := startRun(context.Background(), c, 42, "eu-west-1", []string{"abc123", "release-7"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if gotPath != "/api/v1/profiles/42/runs" {
@@ -671,11 +672,77 @@ func TestStartRun_TagsOnlyOmitsRegion(t *testing.T) {
 	defer srv.Close()
 	c, _ := api.NewClientWithResponses(srv.URL)
 
-	if _, _, err := startRun(context.Background(), c, 42, "", []string{"abc123"}); err != nil {
+	if _, _, err := startRun(context.Background(), c, 42, "", []string{"abc123"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, present := gotBody["region"]; present {
 		t.Fatalf("region must be omitted so the server applies the profile default; body = %v", gotBody)
+	}
+}
+
+func TestRunsStart_Iterations(t *testing.T) {
+	profile := `{"id":42,"iterations":0}`
+	var started []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(profile))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		started = append(started, r.URL.Path+" "+strings.TrimSpace(string(body)))
+		_, _ = w.Write([]byte(`{"runId":"r1","status":"RUNNING","profileId":42}`))
+	}))
+	defer srv.Close()
+	previous, previousFlags := config, runsStart
+	defer func() { config, runsStart = previous, previousFlags }()
+	config.BaseURL, config.APIKey = srv.URL, "test-key"
+	start := func(args ...string) error {
+		cmd := newRunsStartCmd()
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs(append([]string{"42"}, args...))
+		return cmd.Execute()
+	}
+
+	for _, value := range []string{"20", "0"} {
+		if err := start("--iterations", value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := start(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`/api/v1/profiles/42/runs {"iterations":20}`, `/api/v1/profiles/42/runs {"iterations":0}`,
+		`/api/v1/profiles/42/start `}
+	if !reflect.DeepEqual(started, want) {
+		t.Fatalf("started %q, want %q", started, want)
+	}
+
+	if err := start("--iterations", "-1"); err == nil || !strings.Contains(err.Error(), "--iterations must be") {
+		t.Fatalf("a negative limit: err = %v", err)
+	}
+	profile = `{"id":42}` // an older server would ignore the limit and run the whole profile
+	if err := start("--iterations", "20"); err == nil || !strings.Contains(err.Error(), "doesn't support --iterations") {
+		t.Fatalf("an older server: err = %v", err)
+	}
+	if len(started) != len(want) {
+		t.Fatalf("a refused start still started a run: %q", started)
+	}
+}
+
+func TestIterationsNote(t *testing.T) {
+	for _, tc := range []struct {
+		total, limit interface{}
+		want         string
+	}{
+		{json.Number("20"), json.Number("20"), " of 20 iterations"},
+		{json.Number("7"), json.Number("20"), " of 20 iterations (the run ended first)"},
+		{json.Number("7"), nil, ""},
+	} {
+		if got := iterationsNote(map[string]interface{}{"totalRequests": tc.total, "iterations": tc.limit}); got != tc.want {
+			t.Errorf("iterationsNote(%v of %v) = %q, want %q", tc.total, tc.limit, got, tc.want)
+		}
 	}
 }
 
