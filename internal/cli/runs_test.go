@@ -620,7 +620,7 @@ func TestStartRun_PlainStartUsesStartEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	status, body, err := startRun(context.Background(), c, 42, "", nil, nil)
+	status, body, err := startRun(context.Background(), c, 42, "", nil, nil, false)
 	if err != nil || status != 200 {
 		t.Fatalf("status=%d err=%v", status, err)
 	}
@@ -647,7 +647,7 @@ func TestStartRun_RegionAndTagsUseRunsEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := startRun(context.Background(), c, 42, "eu-west-1", []string{"abc123", "release-7"}, nil); err != nil {
+	if _, _, err := startRun(context.Background(), c, 42, "eu-west-1", []string{"abc123", "release-7"}, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if gotPath != "/api/v1/profiles/42/runs" {
@@ -672,7 +672,7 @@ func TestStartRun_TagsOnlyOmitsRegion(t *testing.T) {
 	defer srv.Close()
 	c, _ := api.NewClientWithResponses(srv.URL)
 
-	if _, _, err := startRun(context.Background(), c, 42, "", []string{"abc123"}, nil); err != nil {
+	if _, _, err := startRun(context.Background(), c, 42, "", []string{"abc123"}, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, present := gotBody["region"]; present {
@@ -728,6 +728,90 @@ func TestRunsStart_Iterations(t *testing.T) {
 	}
 	if len(started) != len(want) {
 		t.Fatalf("a refused start still started a run: %q", started)
+	}
+}
+
+func TestRunsStart_NoScenariosRunsTheProfileAlone(t *testing.T) {
+	var started []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		started = append(started, r.URL.Path+" "+strings.TrimSpace(string(body)))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"runId":"r1","status":"RUNNING","profileId":42}`))
+	}))
+	defer srv.Close()
+	for _, args := range [][]string{{"--no-scenarios"}, {"--no-scenarios", "--region", "local"}, {}} {
+		if _, err := runTM(t, srv.URL, "", append([]string{"runs", "start", "42"}, args...)...); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	want := []string{`/api/v1/profiles/42/runs {"scenarios":[]}`,
+		`/api/v1/profiles/42/runs {"region":"local","scenarios":[]}`, `/api/v1/profiles/42/start `}
+	if !reflect.DeepEqual(started, want) {
+		t.Fatalf("started %q, want %q", started, want)
+	}
+}
+
+// scenariosRow is a test of two scenarios: the second one's threshold failed,
+// and both have a check named status-ok.
+const scenariosRow = `{"id": 7, "profileName": "Buy", "totalRequests": 1560, "totalErrors": 3, "thresholdStatus": "FAIL",
+	"scenarios": [
+		{"name": "Buy", "startDelaySeconds": 0, "totalRequests": 60, "totalErrors": 0, "avgRps": 1.0, "latencyQuantiles": {"p95": 80.5}, "thresholdStatus": "PASS"},
+		{"name": "Search", "startDelaySeconds": 30, "totalRequests": 1500, "totalErrors": 3, "avgRps": 50.0, "latencyQuantiles": {"p95": 340.0}, "thresholdStatus": "FAIL"},
+		{"name": "Browse", "startDelaySeconds": 0, "totalRequests": 0, "totalErrors": 0, "latencyQuantiles": {}}],
+	"thresholdResults": [
+		{"metric": "p95", "op": "<", "value": 200.0, "actual": 80.5, "passed": true, "scenario": "Buy"},
+		{"metric": "p95", "op": "<", "value": 200.0, "actual": 340.0, "passed": false, "scenario": "Search"},
+		{"metric": "p95", "op": "<", "value": 500.0, "actual": 335.0, "passed": true}],
+	"checkResults": [
+		{"step": "primary", "name": "status-ok", "pass": 60, "fail": 0, "scenario": "Buy"},
+		{"step": "primary", "name": "status-ok", "pass": 1497, "fail": 3, "scenario": "Search"}],
+	"customMetrics": [{"name": "orders", "type": "counter", "count": 4, "values": {"total": 4}, "scenario": "Buy"}]}`
+
+func TestScenariosAreListedAndNamedInTheResults(t *testing.T) {
+	var out strings.Builder
+	writeHistorySummary(&out, decodeHistory(t, scenariosRow))
+	for _, want := range []string{
+		"Scenarios:\n  Buy     from 0s   60 requests    0 errors  1 RPS   p95 80.5ms  thresholds PASS\n" +
+			"  Search  from 30s  1500 requests  3 errors  50 RPS  p95 340ms   thresholds FAIL\n" +
+			"  Browse  from 0s   0 requests     0 errors  -       no latency\n",
+		"  FAIL  scenario Search: p95 < 200ms (actual 340ms)\n",
+		"  pass  p95 < 500ms (actual 335ms)\n",
+		"  scenario Search: status-ok  primary  99.8%  (1497 passed, 3 failed)\n",
+		"  scenario Buy: orders  counter  total 4\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out.String())
+		}
+	}
+
+	err := resolveThresholdExit(decodeHistory(t, scenariosRow))
+	if err == nil || !strings.Contains(err.Error(), "thresholds failed: scenario Search: p95 < 200ms") {
+		t.Errorf("the exit message doesn't name the scenario: %v", err)
+	}
+
+	report := (&junitReport{history: decodeHistory(t, scenariosRow)}).build(err)
+	var names []string
+	for _, c := range report.Suites[0].Cases {
+		names = append(names, c.Name)
+	}
+	want := []string{"run finished", "threshold: scenario Buy: p95 < 200ms",
+		"threshold: scenario Search: p95 < 200ms", "threshold: p95 < 500ms"}
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("test cases %q, want %q", names, want)
+	}
+}
+
+// Only one scenario has an iteration limit, so the test's own row has none.
+func TestResolveIncompleteExit_FailsATestWhoseScenarioLostItsAgents(t *testing.T) {
+	const aborted = `"endReason": "ABORTED", "abortReason": "scenario Browse: lost an agent in region eu-west, 6 of 9 iterations done"`
+	err := resolveIncompleteExit(decodeHistory(t, `{"scenarios": [{"name": "Buy"}, {"name": "Browse"}], `+aborted+`}`))
+	if err == nil || !strings.Contains(err.Error(), "scenario Browse: lost an agent") {
+		t.Errorf("got %v, want the reason", err)
+	}
+	failed := `, "thresholdResults": [{"metric": "p95", "op": "<", "value": 5, "actual": 20, "passed": false, "scenario": "Buy"}]`
+	if err := resolveIncompleteExit(decodeHistory(t, `{"scenarios": [{"name": "Buy"}], `+aborted+failed+`}`)); err != nil {
+		t.Errorf("a failed threshold says more, got %v", err)
 	}
 }
 

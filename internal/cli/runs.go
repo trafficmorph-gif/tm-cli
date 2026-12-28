@@ -137,6 +137,7 @@ type runsStartFlags struct {
 	noThresholds   bool
 	junit          string
 	iterations     int32
+	noScenarios    bool
 }
 
 var runsStart runsStartFlags
@@ -158,7 +159,7 @@ func newRunsCmd() *cobra.Command {
 // Behavior:
 //
 //   - Without --wait: POSTs /api/v1/profiles/{id}/start (or /runs when
-//     --region / --tag / --iterations are set) and prints the resulting status. Exits
+//     --region / --tag / --iterations / --no-scenarios are set) and prints the resulting status. Exits
 //     0 on a 2xx; non-zero on any error.
 //   - With --wait: polls /api/v1/profiles/{id} every --poll-interval
 //     until the run leaves RUNNING/PAUSED, then fetches the latest
@@ -208,6 +209,10 @@ its thresholds fail, and it exits 99 like any other threshold failure.
 A run with an iteration limit that lost its agents before they were done is also
 ABORTED. No threshold judges such a run: it exits 1, or 99 if one failed as well.
 
+A profile that other profiles run together with (its scenarios) starts them all as
+one test: --wait waits for the last one, any profile's failed threshold exits 99,
+and --iterations limits each scenario. --no-scenarios runs the profile alone.
+
 --junit writes the outcome as JUnit XML for a CI system to show: one test case
 per threshold, one for the verdict, one for the run itself. It has a failure or
 an error exactly when the command exits non-zero, and is written then too.
@@ -244,6 +249,8 @@ Exit codes:
 		"Tag for the run's history row, e.g. a commit SHA; repeat or comma-separate for several (max 20)")
 	cmd.Flags().Int32Var(&runsStart.iterations, "iterations", 0,
 		"End the run once it has done this many iterations, i.e. requests with their redirects and follow-ups, or at the profile's duration if that comes first (default: the profile's own limit; 0 means none)")
+	cmd.Flags().BoolVar(&runsStart.noScenarios, "no-scenarios", false,
+		"Run this profile alone, without the other profiles it runs together with")
 	cmd.Flags().BoolVar(&runsStart.noThresholds, "no-thresholds", false,
 		"Report the profile's thresholds but don't exit 99 when they fail (--wait only)")
 	cmd.Flags().StringVar(&runsStart.junit, "junit", "",
@@ -251,10 +258,11 @@ Exit codes:
 	return cmd
 }
 
-// startRun POSTs /start, or /runs when a region, tags or an iteration limit
-// are given, so a plain start keeps working against servers that predate /runs.
-func startRun(ctx context.Context, c *api.ClientWithResponses, id int64, region string, tags []string, iterations *int32) (int, []byte, error) {
-	if region == "" && len(tags) == 0 && iterations == nil {
+// startRun POSTs /start, or /runs when a region, tags, an iteration limit or
+// noScenarios are given, so a plain start keeps working against servers that
+// predate /runs. A server that doesn't know scenarios has none to leave out.
+func startRun(ctx context.Context, c *api.ClientWithResponses, id int64, region string, tags []string, iterations *int32, noScenarios bool) (int, []byte, error) {
+	if region == "" && len(tags) == 0 && iterations == nil && !noScenarios {
 		resp, err := c.StartWithResponse(ctx, id)
 		if err != nil {
 			return 0, nil, err
@@ -269,6 +277,9 @@ func startRun(ctx context.Context, c *api.ClientWithResponses, id int64, region 
 		body.Tags = &tags
 	}
 	body.Iterations = iterations
+	if noScenarios {
+		body.Scenarios = &[]api.ProfileScenario{}
+	}
 	resp, err := c.StartRunWithResponse(ctx, id, body)
 	if err != nil {
 		return 0, nil, err
@@ -383,7 +394,7 @@ func startAndGate(cmd *cobra.Command, args []string, report *junitReport) error 
 	// — it sets up state then returns immediately.
 	startCtx, cancel := shortCtx()
 	defer cancel()
-	status, body, err := startRun(startCtx, c, id, runsStart.region, runsStart.tags, iterations)
+	status, body, err := startRun(startCtx, c, id, runsStart.region, runsStart.tags, iterations, runsStart.noScenarios)
 	if err != nil {
 		return err
 	}
@@ -506,9 +517,10 @@ func isAborted(history map[string]interface{}) bool {
 // resolveIncompleteExit fails the build when the run lost agents before its
 // iterations were done. No threshold broke, but the numbers cover only a part
 // of the run, so nothing should pass on them. It exits 1, like other failures
-// to get a result, also with --no-thresholds.
+// to get a result, also with --no-thresholds. In a test of several scenarios
+// the limit may be only one scenario's, so the test's row has none.
 func resolveIncompleteExit(history map[string]interface{}) error {
-	if !isAborted(history) || countValue(history["iterations"]) <= 0 {
+	if !isAborted(history) || countValue(history["iterations"]) <= 0 && len(objects(history["scenarios"])) == 0 {
 		return nil
 	}
 	for _, r := range thresholdResults(history) {
@@ -523,7 +535,12 @@ func resolveIncompleteExit(history map[string]interface{}) error {
 // thresholdResults extracts the per-threshold results from a history row,
 // skipping anything that isn't an object.
 func thresholdResults(history map[string]interface{}) []map[string]interface{} {
-	raw, _ := history["thresholdResults"].([]interface{})
+	return objects(history["thresholdResults"])
+}
+
+// objects is a decoded JSON array's objects, without anything else in it.
+func objects(v interface{}) []map[string]interface{} {
+	raw, _ := v.([]interface{})
 	out := make([]map[string]interface{}, 0, len(raw))
 	for _, item := range raw {
 		if m, ok := item.(map[string]interface{}); ok {
@@ -542,7 +559,8 @@ func describeThreshold(r map[string]interface{}) string {
 }
 
 // thresholdCondition is the threshold itself, e.g. "p95 of step checkout < 500ms",
-// "waiting p95 < 300ms" or "custom orders total >= 100".
+// "waiting p95 < 300ms" or "custom orders total >= 100", after the scenario it
+// is on in a test of several: "scenario Search: p95 < 500ms".
 func thresholdCondition(r map[string]interface{}) string {
 	metric, _ := r["metric"].(string)
 	op, _ := r["op"].(string)
@@ -559,7 +577,16 @@ func thresholdCondition(r map[string]interface{}) string {
 	if step, _ := r["step"].(string); step != "" {
 		label += " of step " + step
 	}
-	return fmt.Sprintf("%s %s %s%s", label, op, formatThresholdNumber(r["value"]), thresholdUnit(r))
+	return fmt.Sprintf("%s%s %s %s%s", scenarioPrefix(r), label, op, formatThresholdNumber(r["value"]), thresholdUnit(r))
+}
+
+// scenarioPrefix is "scenario Search: " for a result of one scenario in a test
+// of several, and nothing for one of the whole test or of any other run.
+func scenarioPrefix(r map[string]interface{}) string {
+	if name, _ := r["scenario"].(string); name != "" {
+		return "scenario " + name + ": "
+	}
+	return ""
 }
 
 // thresholdActual is what the run measured for it, e.g. "actual 812.4ms".
@@ -1154,6 +1181,7 @@ func writeHistorySummary(out io.Writer, h map[string]interface{}) {
 	fmt.Fprintf(out, "Total errors: %v\n", h["totalErrors"])
 	fmt.Fprintf(out, "Avg RPS:      %v\n", h["avgRps"])
 	fmt.Fprintf(out, "Peak RPS:     %v\n", h["peakRps"])
+	printScenarios(out, h)
 	if reasons, ok := h["autoVerdictReasons"].(string); ok && reasons != "" {
 		fmt.Fprintf(out, "Reasons:      %s\n", reasons)
 	}
@@ -1176,6 +1204,35 @@ func writeHistorySummary(out io.Writer, h map[string]interface{}) {
 	}
 	printCheckResults(out, h)
 	printCustomMetrics(out, h)
+}
+
+// printScenarios lists each scenario of a test of several with its own numbers,
+// e.g. "  Search  from 30s  1500 requests  3 errors  50 RPS  p95 120ms". Prints
+// nothing for any other run.
+func printScenarios(out io.Writer, h map[string]interface{}) {
+	rows := objects(h["scenarios"])
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Fprintln(out, "Scenarios:")
+	tw := newTabWriter(out)
+	for _, r := range rows {
+		rps, p95 := "-", "no latency"
+		if v, ok := r["avgRps"]; ok && v != nil {
+			rps = formatThresholdNumber(v) + " RPS"
+		}
+		quantiles, _ := r["latencyQuantiles"].(map[string]interface{})
+		if v, ok := quantiles["p95"]; ok && v != nil {
+			p95 = "p95 " + formatThresholdNumber(v) + "ms"
+		}
+		line := fmt.Sprintf("  %v\tfrom %ds\t%d requests\t%d errors\t%s\t%s", r["name"], countValue(r["startDelaySeconds"]),
+			countValue(r["totalRequests"]), countValue(r["totalErrors"]), rps, p95)
+		if status, _ := r["thresholdStatus"].(string); status != "" {
+			line += "\tthresholds " + status
+		}
+		fmt.Fprintln(tw, line)
+	}
+	_ = tw.Flush()
 }
 
 // customStats are the numbers a custom metric can have, in the order they
@@ -1201,11 +1258,9 @@ func formatMetricNumber(v interface{}) string {
 // e.g. "  orders  counter  total 120  perSecond 2/s". Prints nothing when it
 // recorded nothing.
 func printCustomMetrics(out io.Writer, h map[string]interface{}) {
-	raw, _ := h["customMetrics"].([]interface{})
 	tw := newTabWriter(out)
 	printed := false
-	for _, item := range raw {
-		m, _ := item.(map[string]interface{})
+	for _, m := range objects(h["customMetrics"]) {
 		name, _ := m["name"].(string)
 		values, _ := m["values"].(map[string]interface{})
 		if name == "" || len(values) == 0 {
@@ -1222,7 +1277,7 @@ func printCustomMetrics(out io.Writer, h map[string]interface{}) {
 			}
 		}
 		metricType, _ := m["type"].(string)
-		fmt.Fprintf(tw, "  %s\t%s\t%s\n", name, metricType, strings.Join(numbers, "  "))
+		fmt.Fprintf(tw, "  %s%s\t%s\t%s\n", scenarioPrefix(m), name, metricType, strings.Join(numbers, "  "))
 	}
 	_ = tw.Flush()
 }
@@ -1231,13 +1286,7 @@ func printCustomMetrics(out io.Writer, h map[string]interface{}) {
 // row's checkResults, e.g. "  status-ok  primary  99.2%  (1240 passed, 10 failed)".
 // Prints nothing when the profile had no checks.
 func printCheckResults(out io.Writer, h map[string]interface{}) {
-	raw, _ := h["checkResults"].([]interface{})
-	var rows []map[string]interface{}
-	for _, item := range raw {
-		if m, ok := item.(map[string]interface{}); ok {
-			rows = append(rows, m)
-		}
-	}
+	rows := objects(h["checkResults"])
 	if len(rows) == 0 {
 		return
 	}
@@ -1247,7 +1296,7 @@ func printCheckResults(out io.Writer, h map[string]interface{}) {
 		name, _ := r["name"].(string)
 		step, _ := r["step"].(string)
 		pass, fail := countValue(r["pass"]), countValue(r["fail"])
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t(%d passed, %d failed)\n", name, step, formatPassRate(pass, fail), pass, fail)
+		fmt.Fprintf(tw, "  %s%s\t%s\t%s\t(%d passed, %d failed)\n", scenarioPrefix(r), name, step, formatPassRate(pass, fail), pass, fail)
 	}
 	_ = tw.Flush()
 }

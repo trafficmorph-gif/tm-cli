@@ -110,7 +110,7 @@ paths:
 
         Name uniqueness is NOT enforced server-side: PUT will happily produce a duplicate-named pair under the same user. Subsequent name-keyed operations (POST `/profiles` upsert) would then resolve to the most-recently-created duplicate, which is rarely what the caller wanted. Clients that care about uniqueness (e.g. the MCP server's `tm_update_profile`) should pre-flight a `GET /profiles` and reject renames that would collide.
 
-        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `iterations`, `thresholds`, `checks`, `httpOptions` and `body` keep their stored values when omitted; every other field is replaced from the body.
+        The schedule block, if present, replaces any existing schedule for the profile; omitting it leaves the current schedule untouched. Likewise `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `iterations`, `scenarios`, `thresholds`, `checks`, `httpOptions` and `body` keep their stored values when omitted; every other field is replaced from the body.
       operationId: updateProfile
       parameters:
       - name: id
@@ -160,8 +160,9 @@ paths:
         example: 42
       responses:
         "400":
-          description: "Profile not found or not owned by this user. Body: `{\"error\"\
-            :\"Profile not found\"}`."
+          description: "Profile not found or not owned by this user, or it runs as\
+            \ a scenario of another profile, which the error names. Body: `{\"error\"\
+            :\"<reason>\"}`."
         "204":
           description: Profile deleted.
   /api/v1/profiles/{id}/thresholds:
@@ -592,7 +593,7 @@ paths:
 
         If the request body includes a `schedule` block, a `ScheduledRun` is created or replaced in the same logical transaction.
 
-        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `iterations`, `thresholds`, `checks`, `httpOptions` and `body` keep their stored values when omitted (null); every other field is replaced from the body.
+        On an upsert, `variablesSetIds`, `region`, `readinessUrl`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `iterations`, `scenarios`, `thresholds`, `checks`, `httpOptions` and `body` keep their stored values when omitted (null); every other field is replaced from the body.
       operationId: createProfile
       requestBody:
         content:
@@ -655,8 +656,8 @@ paths:
         api\"` so it can be distinguished from UI- and schedule-triggered runs in\
         \ history. Enforces the user's request-usage quota before starting. Dispatched\
         \ from the profile's default `region` (local when unset), like web-UI and\
-        \ scheduled runs. To pick another region, add history tags or limit the iterations,\
-        \ use `POST /runs`."
+        \ scheduled runs. To pick another region, add history tags, limit the iterations\
+        \ or leave out the profile's `scenarios`, use `POST /runs`."
       operationId: start
       parameters:
       - name: id
@@ -697,10 +698,11 @@ paths:
       - Runs
       summary: Start a run with per-run options
       description: "Same as `POST /start`, plus an optional dispatch `region`, history\
-        \ `tags` and iteration limit (`iterations`) for this run. Without a body it\
-        \ behaves exactly like `/start`: the profile's default region and iteration\
-        \ limit, no tags. (A separate operation so the existing `start` signature\
-        \ in generated clients stays unchanged.)"
+        \ `tags`, iteration limit (`iterations`) and `scenarios` for this run. Without\
+        \ a body it behaves exactly like `/start`: the profile's default region, iteration\
+        \ limit and scenarios, no tags. A profile with `scenarios` runs together with\
+        \ the profiles they name, as one run. (A separate operation so the existing\
+        \ `start` signature in generated clients stays unchanged.)"
       operationId: startRun
       parameters:
       - name: id
@@ -723,16 +725,16 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/TrafficRunControlResponse"
-        "200":
-          description: Run started; response carries the run id and current status.
+        "400":
+          description: "Same causes as `/start`, plus an unknown or plan-restricted\
+            \ `region` and invalid `tags`, `iterations` or `scenarios`. Body: `{\"\
+            error\":\"<reason>\"}`."
           content:
             '*/*':
               schema:
                 $ref: "#/components/schemas/TrafficRunControlResponse"
-        "400":
-          description: "Same causes as `/start`, plus an unknown or plan-restricted\
-            \ `region` and invalid `tags` or `iterations`. Body: `{\"error\":\"<reason>\"\
-            }`."
+        "200":
+          description: Run started; response carries the run id and current status.
           content:
             '*/*':
               schema:
@@ -809,7 +811,7 @@ paths:
 
         Upsert by name, like `POST /profiles`: if a profile with the same name (trimmed, case-insensitive) exists, **it is overwritten in place**, keeping its `initScript`, `cleanupScript`, `variablesSetIds` and `region` because the document can't carry them. A new name creates a profile with those unset. To copy a profile instead of overwriting it, change `name` in the document first.
 
-        `thresholds` in the document replace the profile's thresholds (`[]` removes them); a document without the key keeps them.
+        `thresholds` in the document replace the profile's thresholds (`[]` removes them); a document without the key keeps them. `scenarios` work the same; they name their profiles, and when one isn't found the profile is saved without any scenarios, with the reason in `warnings`.
 
         A `schedule` in the document replaces the profile's schedule; without one the existing schedule is kept. A schedule that can't be saved (loop-enabled profile, invalid timezone or mode, slot limit reached) does not fail the import: the profile is still saved and the reason is listed in `warnings`.
       operationId: importProfile
@@ -1426,7 +1428,7 @@ paths:
       description: |-
         Returns the profile as a `trafficmorph-profile-v1` document, the same file the web UI's Export button downloads. Feed it to `POST /profiles/import` to restore it or copy it to another account.
 
-        Fields: `_format`, `name`, `duration`, `loop`, `endpointUrl`, `httpMethod`, `requestPayload`, `requestHeaders`, `points`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `iterations`, `thresholds`, `responseScript`, `callbackUrl`, `readinessUrl`, `autoAlertEnabled`, `autoAlertMinSeverity`, `autoAlertCooldownMinutes`, `autoAlertRecipients`, and `schedule` (`mode`, `timezone`, `notifyEmails`, `slots`) only when the profile has one.
+        Fields: `_format`, `name`, `duration`, `loop`, `endpointUrl`, `httpMethod`, `requestPayload`, `requestHeaders`, `points`, `interpolationMode`, `loadModel`, `thinkTimeMinMs`, `thinkTimeMaxMs`, `iterations`, `scenarios`, `thresholds`, `responseScript`, `callbackUrl`, `readinessUrl`, `autoAlertEnabled`, `autoAlertMinSeverity`, `autoAlertCooldownMinutes`, `autoAlertRecipients`, and `schedule` (`mode`, `timezone`, `notifyEmails`, `slots`) only when the profile has one.
 
         Not included: the profile id, `initScript`, `cleanupScript`, `variablesSetIds`, `region` and the callback secret. Use `GET /profiles/{id}` for the full profile.
       operationId: exportProfile
@@ -1728,21 +1730,6 @@ paths:
           format: int32
           default: 100
       responses:
-        "429":
-          description: "Listed this source too recently. Body: `{\"error\":\"Too many\
-            \ list files requests for this source. Try again in N seconds.\"}`."
-          headers:
-            Retry-After:
-              description: Seconds to wait before retrying.
-              style: simple
-              schema:
-                type: integer
-          content:
-            '*/*':
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/CaptureSourceFile"
         "200":
           description: "Matching files, newest first; may be empty."
           content:
@@ -1756,6 +1743,21 @@ paths:
             Capture source not found\"}`), or the remote listing failed (`{\"error\"\
             :\"Failed to list files: <reason>\"}`, e.g. authentication failure, unreachable\
             \ host, missing directory or bucket)."
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CaptureSourceFile"
+        "429":
+          description: "Listed this source too recently. Body: `{\"error\":\"Too many\
+            \ list files requests for this source. Try again in N seconds.\"}`."
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying.
+              style: simple
+              schema:
+                type: integer
           content:
             '*/*':
               schema:
@@ -1984,6 +1986,20 @@ components:
             \ iteration is one request with its redirects and follow-ups. `0` removes\
             \ the limit; null keeps the current value (no limit for new profiles)."
           format: int32
+        scenarios:
+          maxItems: 7
+          minItems: 0
+          type: array
+          description: "Other saved profiles that run together with this one: each\
+            \ run is then a test of several scenarios, this profile's request and\
+            \ curve being the first. The test is one run: it takes one concurrent-run\
+            \ slot, runs in this profile's region and is stored in this profile's\
+            \ history, with the whole test's numbers and each scenario's. Each profile's\
+            \ `thresholds` judge its scenario; those of this profile with `scope:\
+            \ test` judge the whole. At most 7. Such a run doesn't `loop`. Null keeps\
+            \ the current scenarios; `[]` removes them."
+          items:
+            $ref: "#/components/schemas/ProfileScenario"
         thresholds:
           type: array
           description: "Pass/fail criteria checked when a run ends, e.g. `[{\"metric\"\
@@ -2201,6 +2217,35 @@ components:
           example: 0.01
       description: HTTP client options for the profile's requests. Omit a field for
         the default.
+    ProfileScenario:
+      type: object
+      properties:
+        profileId:
+          type: integer
+          description: "The profile to run. Its request, curve, load model, `iterations`,\
+            \ scripts, variables, HTTP options, credentials, files, checks and thresholds\
+            \ apply to its scenario; its region, schedule, callback, alerts and own\
+            \ `scenarios` don't."
+          format: int64
+          example: 17
+        name:
+          type: string
+          description: "The scenario's name in results, up to 120 characters and unique\
+            \ in the test. Omitted: the profile's name. Needed to run the same profile\
+            \ twice."
+          example: search
+        startDelaySeconds:
+          type: integer
+          description: "Seconds after the test's start at which this scenario starts:\
+            \ 0-3600, in steps of 5. Omitted: 0."
+          format: int32
+          example: 30
+        profileName:
+          type: string
+          description: The profile's current name; ignored in requests.
+          readOnly: true
+      description: "Another saved profile that runs together with this one, as a scenario\
+        \ of the same test."
     RunThreshold:
       type: object
       properties:
@@ -2297,6 +2342,15 @@ components:
           description: "`custom` only: the metric's name in the script. A metric the\
             \ run never recorded has no data, so its threshold fails."
           example: search_hits
+        scope:
+          type: string
+          description: "What the threshold is on when the profile runs together with\
+            \ others (`scenarios`): omitted, the profile's own scenario; `test`, the\
+            \ whole test. Not with `step`, `check` or `custom`, which belong to one\
+            \ scenario. A run without other scenarios is the whole test, so there\
+            \ it makes no difference."
+          enum:
+          - test
       description: "Pass/fail criterion checked against a run's final metrics. A run\
         \ whose thresholds don't all hold is marked `thresholdStatus: FAIL`, and `tm\
         \ runs start --wait` exits 99. With `abortOnFail`, it is also checked about\
@@ -2414,6 +2468,10 @@ components:
         iterations:
           type: integer
           format: int32
+        scenarios:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProfileScenario"
         thresholds:
           type: array
           items:
@@ -2838,8 +2896,17 @@ components:
           type: integer
           description: "Ends this run once it has done this many iterations (1-10000000),\
             \ or at the profile's `duration` if that comes first. Omitted: the profile's\
-            \ `iterations`. `0`: no limit for this run."
+            \ `iterations`. `0`: no limit for this run. In a test of several scenarios\
+            \ each of them gets this limit."
           format: int32
+        scenarios:
+          maxItems: 7
+          minItems: 0
+          type: array
+          description: "The profiles that run together with this one, for this run\
+            \ only. Omitted: the profile's own `scenarios`. `[]`: just this profile."
+          items:
+            $ref: "#/components/schemas/ProfileScenario"
       description: Optional per-run settings. The whole body may be omitted.
     ImportTrafficProfileResponse:
       type: object
@@ -3247,8 +3314,17 @@ components:
         iterations:
           type: integer
           description: "The run's iteration limit; it ends once `requestsSent` reaches\
-            \ it, or at `durationSeconds` if that comes first. Null when it has none."
+            \ it, or at `durationSeconds` if that comes first. Null when it has none.\
+            \ In a test of several scenarios: the sum of their limits, null unless\
+            \ all have one."
           format: int32
+        scenarios:
+          type: array
+          description: "Each scenario's own numbers so far, when the run is a test\
+            \ of several; the other fields are then the whole test's. Absent for any\
+            \ other run."
+          items:
+            $ref: "#/components/schemas/RunScenarioResult"
       description: Live state of the profile's current run. `IDLE` when nothing is
         running; a finished run reports `COMPLETED` with its final counters until
         the profile is started or stopped again. Final metrics and the verdict land
@@ -3267,6 +3343,10 @@ components:
         fail:
           type: integer
           format: int64
+        scenario:
+          type: string
+          description: "The scenario whose check this is, in a test of several; absent\
+            \ otherwise."
       description: Pass/fail counts of one check over a run.
     CustomMetricResult:
       type: object
@@ -3294,8 +3374,141 @@ components:
             \ `total` and `perSecond` for a counter; `avg`, `min`, `max`, `p50`, `p75`,\
             \ `p95` and `p99` for a trend (percentiles are accurate to about 2.5%);\
             \ `last`, `min` and `max` for a gauge; `percent` (0-100) for a rate."
+        scenario:
+          type: string
+          description: "The scenario whose script recorded it, in a test of several;\
+            \ absent otherwise."
       description: "A custom metric recorded by the run's response script with `metrics.count`,\
         \ `metrics.trend`, `metrics.gauge` or `metrics.rate`."
+    RunScenarioResult:
+      type: object
+      properties:
+        name:
+          type: string
+          description: "The scenario's name, unique in the test. The first is the\
+            \ profile's own."
+        profileId:
+          type: integer
+          description: The profile the scenario ran.
+          format: int64
+        startDelaySeconds:
+          type: integer
+          description: Seconds after the test's start at which it started.
+          format: int32
+        status:
+          type: string
+          description: "`WAITING` until its start delay is over, then `RUNNING` or\
+            \ `PAUSED`, then `COMPLETED`."
+          enum:
+          - WAITING
+          - RUNNING
+          - PAUSED
+          - COMPLETED
+        httpMethod:
+          type: string
+        targetUrl:
+          type: string
+        loadModel:
+          type: string
+          enum:
+          - RPS
+          - USERS
+        iterations:
+          type: integer
+          description: Its iteration limit; absent when it has none.
+          format: int32
+        elapsedSeconds:
+          type: number
+          description: "Seconds it has run, without its start delay."
+          format: double
+        durationSeconds:
+          type: number
+          description: Seconds it runs at most.
+          format: double
+        totalRequests:
+          type: integer
+          format: int64
+        totalErrors:
+          type: integer
+          description: "Responses other than 2xx, and requests without one."
+          format: int64
+        avgRps:
+          type: number
+          format: double
+        peakRps:
+          type: number
+          format: double
+        responseCodes:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int64
+        latencyQuantiles:
+          type: object
+          additionalProperties:
+            type: number
+            description: "`p50`, `p75`, `p95` and `p99` in ms; empty without measured\
+              \ responses."
+            format: double
+          description: "`p50`, `p75`, `p95` and `p99` in ms; empty without measured\
+            \ responses."
+        activeUsers:
+          type: integer
+          description: "USERS mode: users active now. Only while the test runs."
+          format: int32
+        endReason:
+          type: string
+          description: "How it ended: `COMPLETED` or `ABORTED`. Absent while it runs."
+          enum:
+          - COMPLETED
+          - ABORTED
+        abortReason:
+          type: string
+          description: Why it was aborted.
+        thresholdStatus:
+          type: string
+          description: "Whether its own thresholds passed: `PASS` or `FAIL`. Absent\
+            \ while the test runs, and when it has none."
+          enum:
+          - PASS
+          - FAIL
+        rpsSeries:
+          type: array
+          description: "Requests per second over the test's time, as the run's `rpsSeries`.\
+            \ Only in a finished run's details."
+          items:
+            type: object
+            additionalProperties:
+              type: object
+              description: "Requests per second over the test's time, as the run's\
+                \ `rpsSeries`. Only in a finished run's details."
+            description: "Requests per second over the test's time, as the run's `rpsSeries`.\
+              \ Only in a finished run's details."
+        latencySeries:
+          type: array
+          description: "Latency percentiles over the test's time, as the run's `latencySeries`.\
+            \ Only in a finished run's details."
+          items:
+            type: object
+            additionalProperties:
+              type: object
+              description: "Latency percentiles over the test's time, as the run's\
+                \ `latencySeries`. Only in a finished run's details."
+            description: "Latency percentiles over the test's time, as the run's `latencySeries`.\
+              \ Only in a finished run's details."
+        usersSeries:
+          type: array
+          description: "USERS mode: average users over the test's time. Only in a\
+            \ finished run's details."
+          items:
+            type: object
+            additionalProperties:
+              type: object
+              description: "USERS mode: average users over the test's time. Only in\
+                \ a finished run's details."
+            description: "USERS mode: average users over the test's time. Only in\
+              \ a finished run's details."
+      description: One scenario's own numbers in a test of several scenarios.
     RunStatusBucket:
       type: object
       properties:
@@ -3497,6 +3710,10 @@ components:
           type: object
           additionalProperties:
             $ref: "#/components/schemas/CountComparison"
+        scenarios:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScenarioComparison"
     RunSummary:
       type: object
       properties:
@@ -3528,6 +3745,27 @@ components:
           type: array
           items:
             type: string
+    ScenarioComparison:
+      type: object
+      properties:
+        name:
+          type: string
+        runA:
+          $ref: "#/components/schemas/RunSummary"
+        runB:
+          $ref: "#/components/schemas/RunSummary"
+        latency:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/LatencyComparison"
+        successComparison:
+          $ref: "#/components/schemas/CountComparison"
+        errorComparison:
+          $ref: "#/components/schemas/CountComparison"
+        responseCodeComparisons:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/CountComparison"
     CaptureSourceResponse:
       type: object
       properties:

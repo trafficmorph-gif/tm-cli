@@ -106,16 +106,16 @@ func (e ApiProfileRequestInterpolationMode) Valid() bool {
 
 // Defines values for ApiProfileRequestLoadModel.
 const (
-	RPS   ApiProfileRequestLoadModel = "RPS"
-	USERS ApiProfileRequestLoadModel = "USERS"
+	ApiProfileRequestLoadModelRPS   ApiProfileRequestLoadModel = "RPS"
+	ApiProfileRequestLoadModelUSERS ApiProfileRequestLoadModel = "USERS"
 )
 
 // Valid indicates whether the value is a known member of the ApiProfileRequestLoadModel enum.
 func (e ApiProfileRequestLoadModel) Valid() bool {
 	switch e {
-	case RPS:
+	case ApiProfileRequestLoadModelRPS:
 		return true
-	case USERS:
+	case ApiProfileRequestLoadModelUSERS:
 		return true
 	default:
 		return false
@@ -386,6 +386,84 @@ func (e MetricsExportStatusState) Valid() bool {
 	}
 }
 
+// Defines values for RunScenarioResultEndReason.
+const (
+	RunScenarioResultEndReasonABORTED   RunScenarioResultEndReason = "ABORTED"
+	RunScenarioResultEndReasonCOMPLETED RunScenarioResultEndReason = "COMPLETED"
+)
+
+// Valid indicates whether the value is a known member of the RunScenarioResultEndReason enum.
+func (e RunScenarioResultEndReason) Valid() bool {
+	switch e {
+	case RunScenarioResultEndReasonABORTED:
+		return true
+	case RunScenarioResultEndReasonCOMPLETED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunScenarioResultLoadModel.
+const (
+	RunScenarioResultLoadModelRPS   RunScenarioResultLoadModel = "RPS"
+	RunScenarioResultLoadModelUSERS RunScenarioResultLoadModel = "USERS"
+)
+
+// Valid indicates whether the value is a known member of the RunScenarioResultLoadModel enum.
+func (e RunScenarioResultLoadModel) Valid() bool {
+	switch e {
+	case RunScenarioResultLoadModelRPS:
+		return true
+	case RunScenarioResultLoadModelUSERS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunScenarioResultStatus.
+const (
+	RunScenarioResultStatusCOMPLETED RunScenarioResultStatus = "COMPLETED"
+	RunScenarioResultStatusPAUSED    RunScenarioResultStatus = "PAUSED"
+	RunScenarioResultStatusRUNNING   RunScenarioResultStatus = "RUNNING"
+	RunScenarioResultStatusWAITING   RunScenarioResultStatus = "WAITING"
+)
+
+// Valid indicates whether the value is a known member of the RunScenarioResultStatus enum.
+func (e RunScenarioResultStatus) Valid() bool {
+	switch e {
+	case RunScenarioResultStatusCOMPLETED:
+		return true
+	case RunScenarioResultStatusPAUSED:
+		return true
+	case RunScenarioResultStatusRUNNING:
+		return true
+	case RunScenarioResultStatusWAITING:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunScenarioResultThresholdStatus.
+const (
+	FAIL RunScenarioResultThresholdStatus = "FAIL"
+	PASS RunScenarioResultThresholdStatus = "PASS"
+)
+
+// Valid indicates whether the value is a known member of the RunScenarioResultThresholdStatus enum.
+func (e RunScenarioResultThresholdStatus) Valid() bool {
+	switch e {
+	case FAIL:
+		return true
+	case PASS:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunThresholdMetric.
 const (
 	AvgRps        RunThresholdMetric = "avgRps"
@@ -470,6 +548,21 @@ func (e RunThresholdOp) Valid() bool {
 	case LessThan:
 		return true
 	case LessThanEqual:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RunThresholdScope.
+const (
+	Test RunThresholdScope = "test"
+)
+
+// Valid indicates whether the value is a known member of the RunThresholdScope enum.
+func (e RunThresholdScope) Valid() bool {
+	switch e {
+	case Test:
 		return true
 	default:
 		return false
@@ -674,12 +767,15 @@ type ApiProfileRequest struct {
 	ReadinessUrl *string `json:"readinessUrl,omitempty"`
 
 	// Region Default dispatch region code for the profile's runs — web UI, scheduled, and API runs that don't pick one (see `GET /api/v1/regions`). Null keeps the current value; `""` clears it (local).
-	Region         *string        `json:"region,omitempty"`
-	RequestBody    *string        `json:"requestBody,omitempty"`
-	RequestHeaders *string        `json:"requestHeaders,omitempty"`
-	ResponseScript *string        `json:"responseScript,omitempty"`
-	Schedule       *ScheduleBlock `json:"schedule,omitempty"`
-	TargetUrl      string         `json:"targetUrl"`
+	Region         *string `json:"region,omitempty"`
+	RequestBody    *string `json:"requestBody,omitempty"`
+	RequestHeaders *string `json:"requestHeaders,omitempty"`
+	ResponseScript *string `json:"responseScript,omitempty"`
+
+	// Scenarios Other saved profiles that run together with this one: each run is then a test of several scenarios, this profile's request and curve being the first. The test is one run: it takes one concurrent-run slot, runs in this profile's region and is stored in this profile's history, with the whole test's numbers and each scenario's. Each profile's `thresholds` judge its scenario; those of this profile with `scope: test` judge the whole. At most 7. Such a run doesn't `loop`. Null keeps the current scenarios; `[]` removes them.
+	Scenarios *[]ProfileScenario `json:"scenarios,omitempty"`
+	Schedule  *ScheduleBlock     `json:"schedule,omitempty"`
+	TargetUrl string             `json:"targetUrl"`
 
 	// ThinkTimeMaxMs USERS mode: longest pause between a user's iterations, in ms (0-60000); each pause is picked uniformly between the two. Null keeps the current value.
 	ThinkTimeMaxMs *int32 `json:"thinkTimeMaxMs,omitempty"`
@@ -739,6 +835,7 @@ type ApiProfileResponse struct {
 	RequestBody       *string                        `json:"requestBody,omitempty"`
 	RequestHeaders    *string                        `json:"requestHeaders,omitempty"`
 	ResponseScript    *string                        `json:"responseScript,omitempty"`
+	Scenarios         *[]ProfileScenario             `json:"scenarios,omitempty"`
 	Schedule          *ScheduledRunResponse          `json:"schedule,omitempty"`
 	Status            *string                        `json:"status,omitempty"`
 	TargetUrl         *string                        `json:"targetUrl,omitempty"`
@@ -750,11 +847,14 @@ type ApiProfileResponse struct {
 
 // ApiRunStartRequest Optional per-run settings. The whole body may be omitted.
 type ApiRunStartRequest struct {
-	// Iterations Ends this run once it has done this many iterations (1-10000000), or at the profile's `duration` if that comes first. Omitted: the profile's `iterations`. `0`: no limit for this run.
+	// Iterations Ends this run once it has done this many iterations (1-10000000), or at the profile's `duration` if that comes first. Omitted: the profile's `iterations`. `0`: no limit for this run. In a test of several scenarios each of them gets this limit.
 	Iterations *int32 `json:"iterations,omitempty"`
 
 	// Region Dispatch region code for this run (see `GET /api/v1/regions`). Omitted or blank: the profile's default `region` (local when unset). Pass `local` to force in-process dispatch.
 	Region *string `json:"region,omitempty"`
+
+	// Scenarios The profiles that run together with this one, for this run only. Omitted: the profile's own `scenarios`. `[]`: just this profile.
+	Scenarios *[]ProfileScenario `json:"scenarios,omitempty"`
 
 	// Tags Tags stored on the run's history row, e.g. a release or commit id; filter with `GET /api/v1/history?tag=`. Normalized to lowercase `[a-z0-9._-]`. At most 20 tags of 60 characters.
 	Tags *[]string `json:"tags,omitempty"`
@@ -793,7 +893,7 @@ type ApiRunStatusResponse struct {
 	// GeneratorSaturated The load generator can't fire ticks at the configured rate (CPU-bound).
 	GeneratorSaturated *bool `json:"generatorSaturated,omitempty"`
 
-	// Iterations The run's iteration limit; it ends once `requestsSent` reaches it, or at `durationSeconds` if that comes first. Null when it has none.
+	// Iterations The run's iteration limit; it ends once `requestsSent` reaches it, or at `durationSeconds` if that comes first. Null when it has none. In a test of several scenarios: the sum of their limits, null unless all have one.
 	Iterations *int32 `json:"iterations,omitempty"`
 	ProfileId  *int64 `json:"profileId,omitempty"`
 
@@ -817,6 +917,9 @@ type ApiRunStatusResponse struct {
 
 	// RunId In-memory run id (matches `runId` on the history row); null when idle.
 	RunId *string `json:"runId,omitempty"`
+
+	// Scenarios Each scenario's own numbers so far, when the run is a test of several; the other fields are then the whole test's. Absent for any other run.
+	Scenarios *[]RunScenarioResult `json:"scenarios,omitempty"`
 
 	// ScriptErrors Response-script invocations that threw.
 	ScriptErrors *int64 `json:"scriptErrors,omitempty"`
@@ -977,6 +1080,9 @@ type CheckResult struct {
 	Name *string `json:"name,omitempty"`
 	Pass *int64  `json:"pass,omitempty"`
 
+	// Scenario The scenario whose check this is, in a test of several; absent otherwise.
+	Scenario *string `json:"scenario,omitempty"`
+
 	// Step `primary` or the follow-up step name.
 	Step *string `json:"step,omitempty"`
 }
@@ -1084,6 +1190,9 @@ type CustomMetricResult struct {
 	// Count How many times the script recorded a value.
 	Count *int64  `json:"count,omitempty"`
 	Name  *string `json:"name,omitempty"`
+
+	// Scenario The scenario whose script recorded it, in a test of several; absent otherwise.
+	Scenario *string `json:"scenario,omitempty"`
 
 	// Type `counter`, `trend`, `gauge` or `rate`.
 	Type *string `json:"type,omitempty"`
@@ -1303,6 +1412,21 @@ type ProfileFileRequest struct {
 	DataBase64 string `json:"dataBase64"`
 }
 
+// ProfileScenario Another saved profile that runs together with this one, as a scenario of the same test.
+type ProfileScenario struct {
+	// Name The scenario's name in results, up to 120 characters and unique in the test. Omitted: the profile's name. Needed to run the same profile twice.
+	Name *string `json:"name,omitempty"`
+
+	// ProfileId The profile to run. Its request, curve, load model, `iterations`, scripts, variables, HTTP options, credentials, files, checks and thresholds apply to its scenario; its region, schedule, callback, alerts and own `scenarios` don't.
+	ProfileId *int64 `json:"profileId,omitempty"`
+
+	// ProfileName The profile's current name; ignored in requests.
+	ProfileName *string `json:"profileName,omitempty"`
+
+	// StartDelaySeconds Seconds after the test's start at which this scenario starts: 0-3600, in steps of 5. Omitted: 0.
+	StartDelaySeconds *int32 `json:"startDelaySeconds,omitempty"`
+}
+
 // RenameVariablesSetRequest defines model for RenameVariablesSetRequest.
 type RenameVariablesSetRequest struct {
 	Name string `json:"name"`
@@ -1315,8 +1439,79 @@ type RunComparisonResponse struct {
 	ResponseCodeComparisons *map[string]CountComparison   `json:"responseCodeComparisons,omitempty"`
 	RunA                    *RunSummary                   `json:"runA,omitempty"`
 	RunB                    *RunSummary                   `json:"runB,omitempty"`
+	Scenarios               *[]ScenarioComparison         `json:"scenarios,omitempty"`
 	SuccessComparison       *CountComparison              `json:"successComparison,omitempty"`
 }
+
+// RunScenarioResult One scenario's own numbers in a test of several scenarios.
+type RunScenarioResult struct {
+	// AbortReason Why it was aborted.
+	AbortReason *string `json:"abortReason,omitempty"`
+
+	// ActiveUsers USERS mode: users active now. Only while the test runs.
+	ActiveUsers *int32   `json:"activeUsers,omitempty"`
+	AvgRps      *float64 `json:"avgRps,omitempty"`
+
+	// DurationSeconds Seconds it runs at most.
+	DurationSeconds *float64 `json:"durationSeconds,omitempty"`
+
+	// ElapsedSeconds Seconds it has run, without its start delay.
+	ElapsedSeconds *float64 `json:"elapsedSeconds,omitempty"`
+
+	// EndReason How it ended: `COMPLETED` or `ABORTED`. Absent while it runs.
+	EndReason  *RunScenarioResultEndReason `json:"endReason,omitempty"`
+	HttpMethod *string                     `json:"httpMethod,omitempty"`
+
+	// Iterations Its iteration limit; absent when it has none.
+	Iterations *int32 `json:"iterations,omitempty"`
+
+	// LatencyQuantiles `p50`, `p75`, `p95` and `p99` in ms; empty without measured responses.
+	LatencyQuantiles *map[string]float64 `json:"latencyQuantiles,omitempty"`
+
+	// LatencySeries Latency percentiles over the test's time, as the run's `latencySeries`. Only in a finished run's details.
+	LatencySeries *[]map[string]map[string]interface{} `json:"latencySeries,omitempty"`
+	LoadModel     *RunScenarioResultLoadModel          `json:"loadModel,omitempty"`
+
+	// Name The scenario's name, unique in the test. The first is the profile's own.
+	Name    *string  `json:"name,omitempty"`
+	PeakRps *float64 `json:"peakRps,omitempty"`
+
+	// ProfileId The profile the scenario ran.
+	ProfileId     *int64            `json:"profileId,omitempty"`
+	ResponseCodes *map[string]int64 `json:"responseCodes,omitempty"`
+
+	// RpsSeries Requests per second over the test's time, as the run's `rpsSeries`. Only in a finished run's details.
+	RpsSeries *[]map[string]map[string]interface{} `json:"rpsSeries,omitempty"`
+
+	// StartDelaySeconds Seconds after the test's start at which it started.
+	StartDelaySeconds *int32 `json:"startDelaySeconds,omitempty"`
+
+	// Status `WAITING` until its start delay is over, then `RUNNING` or `PAUSED`, then `COMPLETED`.
+	Status    *RunScenarioResultStatus `json:"status,omitempty"`
+	TargetUrl *string                  `json:"targetUrl,omitempty"`
+
+	// ThresholdStatus Whether its own thresholds passed: `PASS` or `FAIL`. Absent while the test runs, and when it has none.
+	ThresholdStatus *RunScenarioResultThresholdStatus `json:"thresholdStatus,omitempty"`
+
+	// TotalErrors Responses other than 2xx, and requests without one.
+	TotalErrors   *int64 `json:"totalErrors,omitempty"`
+	TotalRequests *int64 `json:"totalRequests,omitempty"`
+
+	// UsersSeries USERS mode: average users over the test's time. Only in a finished run's details.
+	UsersSeries *[]map[string]map[string]interface{} `json:"usersSeries,omitempty"`
+}
+
+// RunScenarioResultEndReason How it ended: `COMPLETED` or `ABORTED`. Absent while it runs.
+type RunScenarioResultEndReason string
+
+// RunScenarioResultLoadModel defines model for RunScenarioResult.LoadModel.
+type RunScenarioResultLoadModel string
+
+// RunScenarioResultStatus `WAITING` until its start delay is over, then `RUNNING` or `PAUSED`, then `COMPLETED`.
+type RunScenarioResultStatus string
+
+// RunScenarioResultThresholdStatus Whether its own thresholds passed: `PASS` or `FAIL`. Absent while the test runs, and when it has none.
+type RunScenarioResultThresholdStatus string
 
 // RunStatusBucket Most recent 5-second buckets, oldest first (at most 12, i.e. one minute).
 type RunStatusBucket struct {
@@ -1368,6 +1563,9 @@ type RunThreshold struct {
 	// Op Comparison the metric must satisfy.
 	Op *RunThresholdOp `json:"op,omitempty"`
 
+	// Scope What the threshold is on when the profile runs together with others (`scenarios`): omitted, the profile's own scenario; `test`, the whole test. Not with `step`, `check` or `custom`, which belong to one scenario. A run without other scenarios is the whole test, so there it makes no difference.
+	Scope *RunThresholdScope `json:"scope,omitempty"`
+
 	// Stat Which number of the metric to check. Phases: `p50`, `p95` (default) or `p99`. Bytes: `total` (default) or `perSecond`. `custom` requires one that fits how the script records the metric: `total` or `perSecond` for `metrics.count`; `avg`, `min`, `max`, `p50`, `p75`, `p95` or `p99` for `metrics.trend`; `last`, `min` or `max` for `metrics.gauge`; `percent` for `metrics.rate`. Not allowed with other metrics.
 	Stat *string `json:"stat,omitempty"`
 
@@ -1383,6 +1581,20 @@ type RunThresholdMetric string
 
 // RunThresholdOp Comparison the metric must satisfy.
 type RunThresholdOp string
+
+// RunThresholdScope What the threshold is on when the profile runs together with others (`scenarios`): omitted, the profile's own scenario; `test`, the whole test. Not with `step`, `check` or `custom`, which belong to one scenario. A run without other scenarios is the whole test, so there it makes no difference.
+type RunThresholdScope string
+
+// ScenarioComparison defines model for ScenarioComparison.
+type ScenarioComparison struct {
+	ErrorComparison         *CountComparison              `json:"errorComparison,omitempty"`
+	Latency                 *map[string]LatencyComparison `json:"latency,omitempty"`
+	Name                    *string                       `json:"name,omitempty"`
+	ResponseCodeComparisons *map[string]CountComparison   `json:"responseCodeComparisons,omitempty"`
+	RunA                    *RunSummary                   `json:"runA,omitempty"`
+	RunB                    *RunSummary                   `json:"runB,omitempty"`
+	SuccessComparison       *CountComparison              `json:"successComparison,omitempty"`
+}
 
 // ScheduleBlock defines model for ScheduleBlock.
 type ScheduleBlock struct {

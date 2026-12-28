@@ -127,7 +127,7 @@ your CI script can branch:
 | Exit code | Meaning |
 |-----------|---------|
 | 0 | Passed: thresholds held, and the verdict was PASS or not in `--fail-on-verdict` |
-| 1 | HTTP / network / configuration error, including a server that stays unreachable while waiting; or the run lost its dispatch agents before its `--iterations` were done |
+| 1 | HTTP / network / configuration error, including a server that stays unreachable while waiting; or the run lost its dispatch agents before its `--iterations` were done, or a scenario of the test lost its agents |
 | 2 | FAIL — one or more checks crossed the failure threshold |
 | 3 | WARN — one or more checks crossed the warn threshold |
 | 4 | NO_BASELINE — no baseline run designated for the profile |
@@ -169,6 +169,26 @@ A short run also gets the verdict `NO_BASELINE`, because a comparison needs 30
 seconds and 1,000 requests, so gate short checks with thresholds. `tm` refuses
 the flag on a server that doesn't support it, which would run the whole
 profile instead.
+
+### Several profiles in one test
+
+A profile whose `scenarios` list other profiles starts them all as one run:
+
+```bash
+tm runs start 42 --wait
+```
+
+`--wait` waits for the last scenario. The numbers are those of the whole test,
+followed by each scenario's, and checks, thresholds and JUnit test cases on one
+scenario start with its name (`scenario Search: p95 < 500ms`). A failed
+threshold of any of the profiles exits 99. `--iterations` limits each scenario.
+
+```bash
+tm runs start 42 --wait --no-scenarios
+```
+
+runs profile 42 alone. Adding scenarios to a profile that a pipeline already
+runs makes that pipeline send the traffic of all of them.
 
 ### CI gating — fail the build on absolute limits (thresholds)
 
