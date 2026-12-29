@@ -92,7 +92,8 @@ tm v0.5.0 (spec v1)
 Commands that talk to the server — `tm profiles list|get`,
 `tm profiles checks show|set`,
 `tm runs start|stop|pause|resume`, `tm history get|requests`,
-`tm metrics-export show|set|test|delete` — require both
+`tm metrics-export show|set|test|delete`,
+`tm modules list|get|push|delete` — require both
 an API key and a base URL. Offline / local commands (`tm version`,
 `tm help …`, `tm completion …`, any `--help` flow, plus the bare
 parent groups like `tm profiles`) work without configuration, so
@@ -483,6 +484,24 @@ tm runs stop 42                       # idempotent — succeeds even if no run i
 tm runs pause 42                      # idempotent
 tm runs resume 42                     # 400 if no paused run to resume
 ```
+
+### Script modules
+
+JavaScript that the init, response and cleanup scripts of all the account's
+profiles can import by name, as in `import { login } from 'helpers'`. Keep the
+files in your repository and push them from CI before the runs that use them:
+
+```bash
+tm modules push scripts/helpers.js scripts/urls.js   # stored as "helpers" and "urls"
+cat dist/bundle.js | tm modules push - --name bundle # from standard input
+tm modules list
+tm modules get helpers > helpers.js
+tm modules delete helpers                            # refused while something imports it
+```
+
+`push` replaces a module of the same name, and reads all the files before it
+sends the first. A syntax error is refused with its line; a missing import only
+when a run starts. A run in progress keeps the modules it started with.
 
 ### Metrics export
 

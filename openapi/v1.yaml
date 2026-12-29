@@ -28,6 +28,9 @@ security:
 - ApiKeyAuth: []
 - BearerAuth: []
 tags:
+- name: Script modules
+  description: "JavaScript that the response, init and cleanup scripts of all the\
+    \ account's profiles can import by name: `import { login } from 'helpers'`."
 - name: Variables sets
   description: "CSV-style attached variables — sampled per-request to make profiles\
     \ replay traffic with realistic per-request data (authenticated tokens, parameterized\
@@ -68,6 +71,96 @@ tags:
 - name: Account
   description: "The calling account's plan, limits, usage and feature gates."
 paths:
+  /api/v1/script-modules/{name}:
+    get:
+      tags:
+      - Script modules
+      summary: Get a script module
+      description: The module with its source.
+      operationId: getScriptModule
+      parameters:
+      - name: name
+        in: path
+        description: Module name.
+        required: true
+        schema:
+          type: string
+        example: helpers
+      responses:
+        "400":
+          description: "The account has no module of that name. Body: `{\"error\"\
+            : \"Script module not found\"}`."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ScriptModuleDetails"
+        "200":
+          description: The module.
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ScriptModuleDetails"
+    put:
+      tags:
+      - Script modules
+      summary: Add or replace a script module
+      description: "Stores the module, replacing one of the same name. Runs that are\
+        \ live keep what they started with. A module can import others. It is parsed\
+        \ now, but whether what it imports is there is checked when a run starts.\
+        \ An account has at most 100 modules of 512 KB each; one script can import\
+        \ up to 50 of them, 2 MB in all."
+      operationId: putScriptModule
+      parameters:
+      - name: name
+        in: path
+        description: "Module name: 1-64 of `A-Z a-z 0-9 _ . -`, starting with a letter,\
+          \ digit or `_`, without `.js`."
+        required: true
+        schema:
+          type: string
+        example: helpers
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScriptModuleRequest"
+        required: true
+      responses:
+        "400":
+          description: "The name or size can't be used, or the source has a syntax\
+            \ error; the error tells the line and column."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ScriptModuleDetails"
+        "200":
+          description: The module now stored.
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/ScriptModuleDetails"
+    delete:
+      tags:
+      - Script modules
+      summary: Delete a script module
+      description: Refused while a profile's script or another module imports it;
+        the error names them.
+      operationId: deleteScriptModule
+      parameters:
+      - name: name
+        in: path
+        description: Module name.
+        required: true
+        schema:
+          type: string
+        example: helpers
+      responses:
+        "400":
+          description: "It is still imported, e.g. `{\"error\": \"Can't delete helpers:\
+            \ it is imported by profile Checkout. Remove the import there first.\"\
+            }`."
+        "204":
+          description: "Deleted, or there was none of that name."
   /api/v1/profiles/{id}:
     get:
       tags:
@@ -1141,17 +1234,6 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/CaptureAnalysisResponse"
-        "400":
-          description: "Missing `sourceId` or blank `path`; source not found or owned\
-            \ by another user (`{\"error\":\"Capture source not found\"}`); the file\
-            \ could not be opened (`{\"error\":\"Failed to open remote stream: <reason>\"\
-            }`, e.g. missing file, path outside the source's root, authentication\
-            \ failure, file over the size cap); or the capture failed to parse. Body:\
-            \ `{\"error\":\"<reason>\"}`."
-          content:
-            '*/*':
-              schema:
-                $ref: "#/components/schemas/CaptureAnalysisResponse"
         "429":
           description: "Analysed from this source too recently. Body: `{\"error\"\
             :\"Too many analyse stream requests for this source. Try again in N seconds.\"\
@@ -1162,6 +1244,17 @@ paths:
               style: simple
               schema:
                 type: integer
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/CaptureAnalysisResponse"
+        "400":
+          description: "Missing `sourceId` or blank `path`; source not found or owned\
+            \ by another user (`{\"error\":\"Capture source not found\"}`); the file\
+            \ could not be opened (`{\"error\":\"Failed to open remote stream: <reason>\"\
+            }`, e.g. missing file, path outside the source's root, authentication\
+            \ failure, file over the size cap); or the capture failed to parse. Body:\
+            \ `{\"error\":\"<reason>\"}`."
           content:
             '*/*':
               schema:
@@ -1332,6 +1425,22 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/VariablesSetResponse"
+  /api/v1/script-modules:
+    get:
+      tags:
+      - Script modules
+      summary: List the account's script modules
+      description: "The modules by name, without their source."
+      operationId: listScriptModules
+      responses:
+        "200":
+          description: The modules; may be empty.
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ScriptModuleInfo"
   /api/v1/regions:
     get:
       tags:
@@ -1442,13 +1551,6 @@ paths:
           format: int64
         example: 42
       responses:
-        "200":
-          description: The portable document.
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: true
         "400":
           description: "Profile not found or not owned by this user. Body: `{\"error\"\
             :\"Profile not found\"}`."
@@ -1458,6 +1560,13 @@ paths:
                 type: object
                 additionalProperties:
                   type: object
+        "200":
+          description: The portable document.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
   /api/v1/history:
     get:
       tags:
@@ -1674,6 +1783,9 @@ paths:
           format: int32
         example: 100
       responses:
+        "400":
+          description: "Run not found or not owned by this user, a run that kept no\
+            \ single requests, or a bad `format` or `limit`."
         "200":
           description: "One request per line, as JSON or CSV."
           content:
@@ -1683,9 +1795,6 @@ paths:
             text/csv:
               schema:
                 type: string
-        "400":
-          description: "Run not found or not owned by this user, a run that kept no\
-            \ single requests, or a bad `format` or `limit`."
   /api/v1/history/filters:
     get:
       tags:
@@ -1914,6 +2023,36 @@ paths:
           description: Domain removed.
 components:
   schemas:
+    ScriptModuleRequest:
+      required:
+      - source
+      type: object
+      properties:
+        source:
+          type: string
+          description: "Its JavaScript, at most 512 KB: an ES module with `export`,\
+            \ or a CommonJS or UMD build of a library that sets `module.exports`."
+          example: "export const bearer = (token) => ({ Authorization: `Bearer ${token}`\
+            \ });"
+      description: A script module to store.
+    ScriptModuleDetails:
+      type: object
+      properties:
+        name:
+          type: string
+          description: The module's name.
+          example: helpers
+        source:
+          type: string
+          description: Its JavaScript.
+        size:
+          type: integer
+          description: Size of its source in bytes.
+          format: int64
+        updatedAt:
+          type: string
+          format: date-time
+      description: "A script module of the account, with its source."
     ApiProfileRequest:
       required:
       - duration
@@ -3303,6 +3442,23 @@ components:
           - ROW
           - COLUMN
           - SEQUENTIAL
+    ScriptModuleInfo:
+      type: object
+      properties:
+        name:
+          type: string
+          description: "The module's name: `import { login } from 'helpers'` imports\
+            \ `helpers`."
+          example: helpers
+        size:
+          type: integer
+          description: Size of its source in bytes.
+          format: int64
+        updatedAt:
+          type: string
+          format: date-time
+      description: "A script module of the account: JavaScript that profiles' scripts\
+        \ import by its name."
     UserRegionResponse:
       type: object
       properties:

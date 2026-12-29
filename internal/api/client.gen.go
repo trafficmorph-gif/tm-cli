@@ -1641,6 +1641,35 @@ type ScheduledRunResponse struct {
 	Timezone     *string         `json:"timezone,omitempty"`
 }
 
+// ScriptModuleDetails A script module of the account, with its source.
+type ScriptModuleDetails struct {
+	// Name The module's name.
+	Name *string `json:"name,omitempty"`
+
+	// Size Size of its source in bytes.
+	Size *int64 `json:"size,omitempty"`
+
+	// Source Its JavaScript.
+	Source    *string    `json:"source,omitempty"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+}
+
+// ScriptModuleInfo A script module of the account: JavaScript that profiles' scripts import by its name.
+type ScriptModuleInfo struct {
+	// Name The module's name: `import { login } from 'helpers'` imports `helpers`.
+	Name *string `json:"name,omitempty"`
+
+	// Size Size of its source in bytes.
+	Size      *int64     `json:"size,omitempty"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+}
+
+// ScriptModuleRequest A script module to store.
+type ScriptModuleRequest struct {
+	// Source Its JavaScript, at most 512 KB: an ES module with `export`, or a CommonJS or UMD build of a library that sets `module.exports`.
+	Source string `json:"source"`
+}
+
 // SkippedSelection defines model for SkippedSelection.
 type SkippedSelection struct {
 	Method      *string `json:"method,omitempty"`
@@ -1891,6 +1920,9 @@ type StartRunJSONRequestBody = ApiRunStartRequest
 // ReplaceThresholdsJSONRequestBody defines body for ReplaceThresholds for application/json ContentType.
 type ReplaceThresholdsJSONRequestBody = UpdateThresholdsRequest
 
+// PutScriptModuleJSONRequestBody defines body for PutScriptModule for application/json ContentType.
+type PutScriptModuleJSONRequestBody = ScriptModuleRequest
+
 // CreateJSONRequestBody defines body for Create for application/json ContentType.
 type CreateJSONRequestBody = CreateVariablesSetRequest
 
@@ -2136,6 +2168,20 @@ type ClientInterface interface {
 
 	// ListRegions request
 	ListRegions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListScriptModules request
+	ListScriptModules(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteScriptModule request
+	DeleteScriptModule(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetScriptModule request
+	GetScriptModule(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutScriptModuleWithBody request with any body
+	PutScriptModuleWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	PutScriptModule(ctx context.Context, name string, body PutScriptModuleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListVariablesSets request
 	ListVariablesSets(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2860,6 +2906,66 @@ func (c *Client) ReplaceThresholds(ctx context.Context, id int64, body ReplaceTh
 
 func (c *Client) ListRegions(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListRegionsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) ListScriptModules(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListScriptModulesRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) DeleteScriptModule(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteScriptModuleRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetScriptModule(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetScriptModuleRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PutScriptModuleWithBody(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutScriptModuleRequestWithBody(c.Server, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PutScriptModule(ctx context.Context, name string, body PutScriptModuleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutScriptModuleRequest(c.Server, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4851,6 +4957,148 @@ func NewListRegionsRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListScriptModulesRequest generates requests for ListScriptModules
+func NewListScriptModulesRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/script-modules")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeleteScriptModuleRequest generates requests for DeleteScriptModule
+func NewDeleteScriptModuleRequest(server string, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/script-modules/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetScriptModuleRequest generates requests for GetScriptModule
+func NewGetScriptModuleRequest(server string, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/script-modules/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutScriptModuleRequest calls the generic PutScriptModule builder with application/json body
+func NewPutScriptModuleRequest(server string, name string, body PutScriptModuleJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutScriptModuleRequestWithBody(server, name, "application/json", bodyReader)
+}
+
+// NewPutScriptModuleRequestWithBody generates requests for PutScriptModule with any type of body
+func NewPutScriptModuleRequestWithBody(server string, name string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/script-modules/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewListVariablesSetsRequest generates requests for ListVariablesSets
 func NewListVariablesSetsRequest(server string) (*http.Request, error) {
 	var err error
@@ -5286,6 +5534,20 @@ type ClientWithResponsesInterface interface {
 
 	// ListRegionsWithResponse request
 	ListRegionsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListRegionsResponse, error)
+
+	// ListScriptModulesWithResponse request
+	ListScriptModulesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListScriptModulesResponse, error)
+
+	// DeleteScriptModuleWithResponse request
+	DeleteScriptModuleWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*DeleteScriptModuleResponse, error)
+
+	// GetScriptModuleWithResponse request
+	GetScriptModuleWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*GetScriptModuleResponse, error)
+
+	// PutScriptModuleWithBodyWithResponse request with any body
+	PutScriptModuleWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutScriptModuleResponse, error)
+
+	PutScriptModuleWithResponse(ctx context.Context, name string, body PutScriptModuleJSONRequestBody, reqEditors ...RequestEditorFn) (*PutScriptModuleResponse, error)
 
 	// ListVariablesSetsWithResponse request
 	ListVariablesSetsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListVariablesSetsResponse, error)
@@ -6647,6 +6909,122 @@ func (r ListRegionsResponse) ContentType() string {
 	return ""
 }
 
+type ListScriptModulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r ListScriptModulesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListScriptModulesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListScriptModulesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteScriptModuleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteScriptModuleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteScriptModuleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteScriptModuleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetScriptModuleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r GetScriptModuleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetScriptModuleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetScriptModuleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutScriptModuleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r PutScriptModuleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutScriptModuleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutScriptModuleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListVariablesSetsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -7337,6 +7715,50 @@ func (c *ClientWithResponses) ListRegionsWithResponse(ctx context.Context, reqEd
 		return nil, err
 	}
 	return ParseListRegionsResponse(rsp)
+}
+
+// ListScriptModulesWithResponse request returning *ListScriptModulesResponse
+func (c *ClientWithResponses) ListScriptModulesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListScriptModulesResponse, error) {
+	rsp, err := c.ListScriptModules(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListScriptModulesResponse(rsp)
+}
+
+// DeleteScriptModuleWithResponse request returning *DeleteScriptModuleResponse
+func (c *ClientWithResponses) DeleteScriptModuleWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*DeleteScriptModuleResponse, error) {
+	rsp, err := c.DeleteScriptModule(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteScriptModuleResponse(rsp)
+}
+
+// GetScriptModuleWithResponse request returning *GetScriptModuleResponse
+func (c *ClientWithResponses) GetScriptModuleWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*GetScriptModuleResponse, error) {
+	rsp, err := c.GetScriptModule(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetScriptModuleResponse(rsp)
+}
+
+// PutScriptModuleWithBodyWithResponse request with arbitrary body returning *PutScriptModuleResponse
+func (c *ClientWithResponses) PutScriptModuleWithBodyWithResponse(ctx context.Context, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutScriptModuleResponse, error) {
+	rsp, err := c.PutScriptModuleWithBody(ctx, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutScriptModuleResponse(rsp)
+}
+
+func (c *ClientWithResponses) PutScriptModuleWithResponse(ctx context.Context, name string, body PutScriptModuleJSONRequestBody, reqEditors ...RequestEditorFn) (*PutScriptModuleResponse, error) {
+	rsp, err := c.PutScriptModule(ctx, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutScriptModuleResponse(rsp)
 }
 
 // ListVariablesSetsWithResponse request returning *ListVariablesSetsResponse
@@ -8156,6 +8578,70 @@ func ParseListRegionsResponse(rsp *http.Response) (*ListRegionsResponse, error) 
 	}
 
 	response := &ListRegionsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseListScriptModulesResponse parses an HTTP response from a ListScriptModulesWithResponse call
+func ParseListScriptModulesResponse(rsp *http.Response) (*ListScriptModulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListScriptModulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseDeleteScriptModuleResponse parses an HTTP response from a DeleteScriptModuleWithResponse call
+func ParseDeleteScriptModuleResponse(rsp *http.Response) (*DeleteScriptModuleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteScriptModuleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseGetScriptModuleResponse parses an HTTP response from a GetScriptModuleWithResponse call
+func ParseGetScriptModuleResponse(rsp *http.Response) (*GetScriptModuleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetScriptModuleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParsePutScriptModuleResponse parses an HTTP response from a PutScriptModuleWithResponse call
+func ParsePutScriptModuleResponse(rsp *http.Response) (*PutScriptModuleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutScriptModuleResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
