@@ -9,7 +9,7 @@
 //	profiles.go    — `tm profiles list|get`
 //	checks.go      — `tm profiles checks show|set`
 //	runs.go        — `tm runs start [--wait]|stop|pause|resume`
-//	history.go     — `tm history get`
+//	history.go     — `tm history get|requests`
 //	metrics_export.go — `tm metrics-export show|set|test|delete`
 //	output.go      — JSON / table output helpers
 package cli

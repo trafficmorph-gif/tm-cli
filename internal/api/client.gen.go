@@ -590,6 +590,24 @@ func (e VariablesSetResponseMode) Valid() bool {
 	}
 }
 
+// Defines values for GetRunRequestsParamsFormat.
+const (
+	Csv   GetRunRequestsParamsFormat = "csv"
+	Jsonl GetRunRequestsParamsFormat = "jsonl"
+)
+
+// Valid indicates whether the value is a known member of the GetRunRequestsParamsFormat enum.
+func (e GetRunRequestsParamsFormat) Valid() bool {
+	switch e {
+	case Csv:
+		return true
+	case Jsonl:
+		return true
+	default:
+		return false
+	}
+}
+
 // AccountFeatures Plan-gated capabilities available to this account.
 type AccountFeatures struct {
 	// DomainVerificationRequired Runs may only target domains verified via `/api/v1/domains`. False only for administrator accounts.
@@ -1280,6 +1298,9 @@ type HttpOptions struct {
 	// MaxRedirects Redirects (301, 302, 303, 307, 308) to follow per request (0-10). Default 0: a redirect is the response. Every hop is a request: it counts toward load on the target and toward your quota. A hop to a domain you haven't verified isn't followed.
 	MaxRedirects *int32 `json:"maxRedirects,omitempty"`
 
+	// RequestLog Keep up to this many of a run's requests one by one (up to 50000), its follow-ups included, to download with `GET /history/{id}/requests`: time, status, error, latency by phase, bytes, failed checks. A run with more keeps an even sample, in which failed requests are sure of half the places. Headers, bodies and filled-in values are never kept: rows have the profile's own URL with its macros, and the number of the CSV row used. In a test of several scenarios the main profile's value holds for all of them. A run that loops keeps none, as it has no history. 0 or omitted keeps none.
+	RequestLog *int32 `json:"requestLog,omitempty"`
+
 	// TimeoutMs Time each request may take, in ms (100-60000), from sending it until its body has arrived, redirects included. Default 5000.
 	TimeoutMs *int32 `json:"timeoutMs,omitempty"`
 
@@ -1801,6 +1822,21 @@ type CompareRunsParams struct {
 	RunB int64 `form:"runB" json:"runB"`
 }
 
+// GetRunRequestsParams defines parameters for GetRunRequests.
+type GetRunRequestsParams struct {
+	// Format `jsonl` (one JSON object per line) or `csv`.
+	Format *GetRunRequestsParamsFormat `form:"format,omitempty" json:"format,omitempty"`
+
+	// Failed Only failed requests: not a 2xx, or with a check that didn't pass.
+	Failed *bool `form:"failed,omitempty" json:"failed,omitempty"`
+
+	// Limit The most requests to return, the oldest first. Default: all that were kept.
+	Limit *int32 `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetRunRequestsParamsFormat defines parameters for GetRunRequests.
+type GetRunRequestsParamsFormat string
+
 // ImportProfileJSONBody defines parameters for ImportProfile.
 type ImportProfileJSONBody map[string]interface{}
 
@@ -2001,6 +2037,9 @@ type ClientInterface interface {
 
 	// GetHistoryItem request
 	GetHistoryItem(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetRunRequests request
+	GetRunRequests(ctx context.Context, id int64, params *GetRunRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListProfiles request
 	ListProfiles(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2407,6 +2446,18 @@ func (c *Client) DeleteRun(ctx context.Context, id int64, reqEditors ...RequestE
 
 func (c *Client) GetHistoryItem(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetHistoryItemRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetRunRequests(ctx context.Context, id int64, params *GetRunRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetRunRequestsRequest(c.Server, id, params)
 	if err != nil {
 		return nil, err
 	}
@@ -3790,6 +3841,91 @@ func NewGetHistoryItemRequest(server string, id int64) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetRunRequestsRequest generates requests for GetRunRequests
+func NewGetRunRequestsRequest(server string, id int64, params *GetRunRequestsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "integer", Format: "int64"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/api/v1/history/%s/requests", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Format != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "format", *params.Format, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Failed != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "failed", *params.Failed, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int32"}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListProfilesRequest generates requests for ListProfiles
 func NewListProfilesRequest(server string) (*http.Request, error) {
 	var err error
@@ -5052,6 +5188,9 @@ type ClientWithResponsesInterface interface {
 	// GetHistoryItemWithResponse request
 	GetHistoryItemWithResponse(ctx context.Context, id int64, reqEditors ...RequestEditorFn) (*GetHistoryItemResponse, error)
 
+	// GetRunRequestsWithResponse request
+	GetRunRequestsWithResponse(ctx context.Context, id int64, params *GetRunRequestsParams, reqEditors ...RequestEditorFn) (*GetRunRequestsResponse, error)
+
 	// ListProfilesWithResponse request
 	ListProfilesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListProfilesResponse, error)
 
@@ -5770,6 +5909,35 @@ func (r GetHistoryItemResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetHistoryItemResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetRunRequestsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// Status returns HTTPResponse.Status
+func (r GetRunRequestsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetRunRequestsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetRunRequestsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -6868,6 +7036,15 @@ func (c *ClientWithResponses) GetHistoryItemWithResponse(ctx context.Context, id
 	return ParseGetHistoryItemResponse(rsp)
 }
 
+// GetRunRequestsWithResponse request returning *GetRunRequestsResponse
+func (c *ClientWithResponses) GetRunRequestsWithResponse(ctx context.Context, id int64, params *GetRunRequestsParams, reqEditors ...RequestEditorFn) (*GetRunRequestsResponse, error) {
+	rsp, err := c.GetRunRequests(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetRunRequestsResponse(rsp)
+}
+
 // ListProfilesWithResponse request returning *ListProfilesResponse
 func (c *ClientWithResponses) ListProfilesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListProfilesResponse, error) {
 	rsp, err := c.ListProfiles(ctx, reqEditors...)
@@ -7563,6 +7740,22 @@ func ParseGetHistoryItemResponse(rsp *http.Response) (*GetHistoryItemResponse, e
 	}
 
 	response := &GetHistoryItemResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseGetRunRequestsResponse parses an HTTP response from a GetRunRequestsWithResponse call
+func ParseGetRunRequestsResponse(rsp *http.Response) (*GetRunRequestsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetRunRequestsResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}

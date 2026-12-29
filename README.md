@@ -91,7 +91,7 @@ tm v0.5.0 (spec v1)
 
 Commands that talk to the server — `tm profiles list|get`,
 `tm profiles checks show|set`,
-`tm runs start|stop|pause|resume`, `tm history get`,
+`tm runs start|stop|pause|resume`, `tm history get|requests`,
 `tm metrics-export show|set|test|delete` — require both
 an API key and a base URL. Offline / local commands (`tm version`,
 `tm help …`, `tm completion …`, any `--help` flow, plus the bare
@@ -453,6 +453,21 @@ tm history get 1234 > run-1234.json
 Returns the full metric set: response-code distribution, latency
 quantiles, RPS / latency time series, secondary stats from response
 scripts, the auto-comparison snapshot, and verdict reasoning.
+
+### Download a run's requests
+
+```bash
+tm history requests 1234 --failed                      # why did some fail?
+tm history requests 1234 --format csv -o requests.csv
+tm history requests 1234 --failed | jq -r .error | sort | uniq -c
+```
+
+One line per request, follow-ups included: time, status, error, latency
+by phase, bytes and failed checks. Only runs of a profile with
+`httpOptions.requestLog` keep them. A run that sent more than that many
+keeps a sample with a larger share of the failed ones, so take rates and
+percentiles from `tm history get`. Raise `--timeout` for a large log
+over a slow connection. An interrupted download leaves no file behind.
 
 ### Run lifecycle control
 

@@ -1615,6 +1615,77 @@ paths:
             \ call."
         "204":
           description: Run deleted.
+  /api/v1/history/{id}/requests:
+    get:
+      tags:
+      - History
+      summary: Download a run's single requests
+      description: "The requests a run kept one by one, oldest first, its follow-ups\
+        \ included: for looking into errors and slow responses. Only runs of a profile\
+        \ with `httpOptions.requestLog` keep them; the run's `requestLog` field says\
+        \ how many of how many (`kept`, `total`, `failedKept`, `failedTotal`). When\
+        \ not all are kept they are an even sample, but failed ones have a larger\
+        \ share in it than in the run, so take rates and percentiles from the run\
+        \ itself. Fields, the CSV's columns: `time` (when it was sent, by the clock\
+        \ of the server or agent), `scenario`, `step` (`primary` or the follow-up's),\
+        \ `method`, `url` (the profile's, with its macros; a follow-up's without its\
+        \ query), `csvRows` (the row of each variables set it was filled from, the\
+        \ header being row 1), `status` (0 without a response; `error` then says why:\
+        \ `timeout`, `dns`, `connect`, `tls`, `reset`, `blocked_address`, `capacity`,\
+        \ `cancelled`, `invalid_request`, `agent`, `other`), `latencyMs`, `blockedMs`,\
+        \ `dnsMs`, `connectingMs`, `tlsMs`, `sendingMs`, `waitingMs`, `receivingMs`,\
+        \ `bytesSent`, `bytesReceived`, `redirects`, `traceId`, `failedChecks`. JSON\
+        \ lines leave out fields without a value."
+      operationId: getRunRequests
+      parameters:
+      - name: id
+        in: path
+        description: Run-history id (the `id` field of a history item).
+        required: true
+        schema:
+          type: integer
+          format: int64
+        example: 1234
+      - name: format
+        in: query
+        description: '`jsonl` (one JSON object per line) or `csv`.'
+        required: false
+        schema:
+          type: string
+          enum:
+          - jsonl
+          - csv
+          default: jsonl
+      - name: failed
+        in: query
+        description: "Only failed requests: not a 2xx, or with a check that didn't\
+          \ pass."
+        required: false
+        schema:
+          type: boolean
+          default: false
+      - name: limit
+        in: query
+        description: "The most requests to return, the oldest first. Default: all\
+          \ that were kept."
+        required: false
+        schema:
+          type: integer
+          format: int32
+        example: 100
+      responses:
+        "200":
+          description: "One request per line, as JSON or CSV."
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+            text/csv:
+              schema:
+                type: string
+        "400":
+          description: "Run not found or not owned by this user, a run that kept no\
+            \ single requests, or a bad `format` or `limit`."
   /api/v1/history/filters:
     get:
       tags:
@@ -2215,6 +2286,21 @@ components:
             \ to send no header."
           format: double
           example: 0.01
+        requestLog:
+          maximum: 50000
+          minimum: 0
+          type: integer
+          description: "Keep up to this many of a run's requests one by one (up to\
+            \ 50000), its follow-ups included, to download with `GET /history/{id}/requests`:\
+            \ time, status, error, latency by phase, bytes, failed checks. A run with\
+            \ more keeps an even sample, in which failed requests are sure of half\
+            \ the places. Headers, bodies and filled-in values are never kept: rows\
+            \ have the profile's own URL with its macros, and the number of the CSV\
+            \ row used. In a test of several scenarios the main profile's value holds\
+            \ for all of them. A run that loops keeps none, as it has no history.\
+            \ 0 or omitted keeps none."
+          format: int32
+          example: 10000
       description: HTTP client options for the profile's requests. Omit a field for
         the default.
     ProfileScenario:
