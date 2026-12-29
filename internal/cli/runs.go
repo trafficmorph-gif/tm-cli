@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -559,8 +560,9 @@ func describeThreshold(r map[string]interface{}) string {
 }
 
 // thresholdCondition is the threshold itself, e.g. "p95 of step checkout < 500ms",
-// "waiting p95 < 300ms" or "custom orders total >= 100", after the scenario it
-// is on in a test of several: "scenario Search: p95 < 500ms".
+// "waiting p95 < 300ms", "custom orders total >= 100" or, on the requests with
+// certain tags, "p95 tagged type=api < 500ms"; after the scenario it is on in a
+// test of several: "scenario Search: p95 < 500ms".
 func thresholdCondition(r map[string]interface{}) string {
 	metric, _ := r["metric"].(string)
 	op, _ := r["op"].(string)
@@ -577,7 +579,22 @@ func thresholdCondition(r map[string]interface{}) string {
 	if step, _ := r["step"].(string); step != "" {
 		label += " of step " + step
 	}
+	if tags := tagList(r["tags"]); tags != "" {
+		label += " tagged " + tags
+	}
 	return fmt.Sprintf("%s%s %s %s%s", scenarioPrefix(r), label, op, formatThresholdNumber(r["value"]), thresholdUnit(r))
+}
+
+// tagList is the tags of the requests a threshold is on, "status=2xx, type=api",
+// always in the same order: a JUnit case is followed from run to run by its name.
+func tagList(v interface{}) string {
+	tags, _ := v.(map[string]interface{})
+	list := make([]string, 0, len(tags))
+	for name, value := range tags {
+		list = append(list, fmt.Sprintf("%s=%v", name, value))
+	}
+	sort.Strings(list)
+	return strings.Join(list, ", ")
 }
 
 // scenarioPrefix is "scenario Search: " for a result of one scenario in a test

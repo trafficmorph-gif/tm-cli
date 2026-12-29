@@ -1301,6 +1301,9 @@ type HttpOptions struct {
 	// RequestLog Keep up to this many of a run's requests one by one (up to 50000), its follow-ups included, to download with `GET /history/{id}/requests`: time, status, error, latency by phase, bytes, failed checks. A run with more keeps an even sample, in which failed requests are sure of half the places. Headers, bodies and filled-in values are never kept: rows have the profile's own URL with its macros, and the number of the CSV row used. In a test of several scenarios the main profile's value holds for all of them. A run that loops keeps none, as it has no history. 0 or omitted keeps none.
 	RequestLog *int32 `json:"requestLog,omitempty"`
 
+	// Tags Tags of the profile's own request, for thresholds on requests with certain tags (a threshold's `tags`): up to 10, with names of 1-32 letters, digits, _ . or - and values of up to 100 characters. They aren't sent. A value may have the macros of the profile's variables and its init script, so each row of an endpoint list can bring its own. `status`, the response's, is always there and can't be set. Follow-ups don't inherit them: the script tags those.
+	Tags *map[string]string `json:"tags,omitempty"`
+
 	// TimeoutMs Time each request may take, in ms (100-60000), from sending it until its body has arrived, redirects included. Default 5000.
 	TimeoutMs *int32 `json:"timeoutMs,omitempty"`
 
@@ -1590,8 +1593,11 @@ type RunThreshold struct {
 	// Stat Which number of the metric to check. Phases: `p50`, `p95` (default) or `p99`. Bytes: `total` (default) or `perSecond`. `custom` requires one that fits how the script records the metric: `total` or `perSecond` for `metrics.count`; `avg`, `min`, `max`, `p50`, `p75`, `p95` or `p99` for `metrics.trend`; `last`, `min` or `max` for `metrics.gauge`; `percent` for `metrics.rate`. Not allowed with other metrics.
 	Stat *string `json:"stat,omitempty"`
 
-	// Step Follow-up step to measure instead of the profile's own request. Only for latency, `errorRate` and `checks`. For `checks`, omit it to count every check, or give a step (`primary` for the profile's request) to count only that step's.
+	// Step Follow-up step to measure instead of the profile's own request. Only for latency, `errorRate` and `checks`. For `checks`, omit it to count every check, or give a step (`primary` for the profile's request) to count only that step's. With `tags`, all three read it as `checks` does: omitted, every request that has the tags.
 	Step *string `json:"step,omitempty"`
+
+	// Tags Measure only the requests that have all of these tags (up to 5). The profile's own request has the tags in `httpOptions.tags`, a follow-up those its script gives it (`tags: {type: 'api'}`), and a value of a custom metric those of the request it was recorded for and its own (`metrics.trend(name, value, tags)`). Values must match exactly. The tag `status` is always there: the response's status, `200`, or its class, `2xx`; not with `errorRate`, which depends on it. Latencies are then percentiles over the whole run, accurate to about 2.5%. Not with `avgRps` and `peakRps`. No request with the tags is no data, so the threshold fails.
+	Tags *map[string]string `json:"tags,omitempty"`
 
 	// Value Limit, in the metric's unit (ms, percent, requests/s, bytes or bytes/s; for `custom`, whatever the script records).
 	Value *float64 `json:"value,omitempty"`

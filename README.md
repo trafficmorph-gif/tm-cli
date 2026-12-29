@@ -340,6 +340,7 @@ A threshold can also carry:
 |---|---|
 | `step` | Measure a follow-up step of the response script instead of the profile's own request. Only for latency, `errorRate` and `checks`. For a step, latency percentiles are taken over the whole run. With `checks`, omit it to count every check, or name a step (`primary` for the profile's own request) to count only that step's checks |
 | `check` | `checks` only: measure the one check with this name |
+| `tags` | Measure only the requests with all of these tags (up to 5), e.g. `{"type": "api", "status": "2xx"}`; without a `step`, follow-ups included. The profile's own request gets its tags from `httpOptions.tags`, follow-ups and custom metrics from the response script; `status` is always there. Not with `avgRps` / `peakRps`, and `status` not with `errorRate`. When nothing has the tags there is no data, and the threshold fails |
 | `abortOnFail` | Also evaluate the threshold while the run is live, about once a second, and stop the run as soon as it fails. Not allowed with `avgRps` / `peakRps` or the stat `perSecond`; a `total` or `max` needs `<` or `<=`, as it only rises, and a `min` `>` or `>=` |
 | `delayAbortSeconds` | With `abortOnFail`: seconds into the run before it may abort, so warm-up noise doesn't stop it (0–3600, default 10) |
 
@@ -347,9 +348,13 @@ A threshold can also carry:
 {"thresholds": [
   {"metric": "p95",       "op": "<",  "value": 500, "step": "checkout"},
   {"metric": "errorRate", "op": "<=", "value": 5,   "abortOnFail": true, "delayAbortSeconds": 30},
-  {"metric": "checks",    "op": ">=", "value": 99,  "check": "status-ok"}
+  {"metric": "checks",    "op": ">=", "value": 99,  "check": "status-ok"},
+  {"metric": "p99",       "op": "<",  "value": 300, "tags": {"type": "api"}}
 ]}
 ```
+
+These aren't the tags of a run (`tm runs start --tag`), which label its row in
+the history.
 
 Besides the delay, an aborting threshold waits until its metric has at
 least 50 samples (a `total` doesn't wait for them). A run it stops ends with status `COMPLETED`, but its
@@ -365,6 +370,7 @@ Thresholds:   FAIL
   pass  p95 of step checkout < 500ms (actual 312ms)
   FAIL  errorRate <= 5% (actual 12.5%; aborted the run)
   pass  checks of check status-ok >= 99% (actual 99.6%)
+  pass  p99 tagged type=api < 300ms (actual 187ms)
 Checks:
   status-ok  primary  99.6%  (2988 passed, 12 failed)
 ```

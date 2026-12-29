@@ -2301,6 +2301,27 @@ components:
             \ 0 or omitted keeps none."
           format: int32
           example: 10000
+        tags:
+          type: object
+          additionalProperties:
+            type: string
+            description: "Tags of the profile's own request, for thresholds on requests\
+              \ with certain tags (a threshold's `tags`): up to 10, with names of\
+              \ 1-32 letters, digits, _ . or - and values of up to 100 characters.\
+              \ They aren't sent. A value may have the macros of the profile's variables\
+              \ and its init script, so each row of an endpoint list can bring its\
+              \ own. `status`, the response's, is always there and can't be set. Follow-ups\
+              \ don't inherit them: the script tags those."
+            example: "{\"type\":\"api\"}"
+          description: "Tags of the profile's own request, for thresholds on requests\
+            \ with certain tags (a threshold's `tags`): up to 10, with names of 1-32\
+            \ letters, digits, _ . or - and values of up to 100 characters. They aren't\
+            \ sent. A value may have the macros of the profile's variables and its\
+            \ init script, so each row of an endpoint list can bring its own. `status`,\
+            \ the response's, is always there and can't be set. Follow-ups don't inherit\
+            \ them: the script tags those."
+          example:
+            type: api
       description: HTTP client options for the profile's requests. Omit a field for
         the default.
     ProfileScenario:
@@ -2393,7 +2414,8 @@ components:
           description: "Follow-up step to measure instead of the profile's own request.\
             \ Only for latency, `errorRate` and `checks`. For `checks`, omit it to\
             \ count every check, or give a step (`primary` for the profile's request)\
-            \ to count only that step's."
+            \ to count only that step's. With `tags`, all three read it as `checks`\
+            \ does: omitted, every request that has the tags."
           example: checkout
         check:
           type: string
@@ -2437,6 +2459,33 @@ components:
             \ it makes no difference."
           enum:
           - test
+        tags:
+          type: object
+          additionalProperties:
+            type: string
+            description: "Measure only the requests that have all of these tags (up\
+              \ to 5). The profile's own request has the tags in `httpOptions.tags`,\
+              \ a follow-up those its script gives it (`tags: {type: 'api'}`), and\
+              \ a value of a custom metric those of the request it was recorded for\
+              \ and its own (`metrics.trend(name, value, tags)`). Values must match\
+              \ exactly. The tag `status` is always there: the response's status,\
+              \ `200`, or its class, `2xx`; not with `errorRate`, which depends on\
+              \ it. Latencies are then percentiles over the whole run, accurate to\
+              \ about 2.5%. Not with `avgRps` and `peakRps`. No request with the tags\
+              \ is no data, so the threshold fails."
+            example: "{\"type\":\"api\"}"
+          description: "Measure only the requests that have all of these tags (up\
+            \ to 5). The profile's own request has the tags in `httpOptions.tags`,\
+            \ a follow-up those its script gives it (`tags: {type: 'api'}`), and a\
+            \ value of a custom metric those of the request it was recorded for and\
+            \ its own (`metrics.trend(name, value, tags)`). Values must match exactly.\
+            \ The tag `status` is always there: the response's status, `200`, or its\
+            \ class, `2xx`; not with `errorRate`, which depends on it. Latencies are\
+            \ then percentiles over the whole run, accurate to about 2.5%. Not with\
+            \ `avgRps` and `peakRps`. No request with the tags is no data, so the\
+            \ threshold fails."
+          example:
+            type: api
       description: "Pass/fail criterion checked against a run's final metrics. A run\
         \ whose thresholds don't all hold is marked `thresholdStatus: FAIL`, and `tm\
         \ runs start --wait` exits 99. With `abortOnFail`, it is also checked about\

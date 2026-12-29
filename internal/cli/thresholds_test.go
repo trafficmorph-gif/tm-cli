@@ -188,6 +188,22 @@ func TestDescribeThreshold_PhasesBytesAndCustomMetrics(t *testing.T) {
 	}
 }
 
+func TestDescribeThreshold_NamesTheTagsInOneOrder(t *testing.T) {
+	cases := map[string]string{
+		`{"metric": "p95", "op": "<", "value": 500, "actual": 640.5, "tags": {"type": "api", "status": "2xx", "Team": "pay"}}`: "p95 tagged Team=pay, status=2xx, type=api < 500ms (actual 640.5ms)",
+		`{"metric": "checks", "op": ">=", "value": 99, "actual": null, "step": "buy", "check": "ok", "tags": {"type": "api"}}`: "checks of check ok of step buy tagged type=api >= 99% (no data)",
+		`{"metric": "custom", "name": "hits", "stat": "avg", "op": "<", "value": 5, "actual": 2, "tags": {"type": "api"}}`:     "custom hits avg tagged type=api < 5 (actual 2)",
+		`{"metric": "p95", "op": "<", "value": 500, "actual": 1, "tags": null}`:                                                "p95 < 500ms (actual 1ms)",
+	}
+	for raw, want := range cases {
+		for i := 0; i < 10; i++ { // a map's order changes from one range to the next
+			if got := describeThreshold(decodeHistory(t, raw)); got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		}
+	}
+}
+
 func TestPrintHistorySummary_CustomMetrics(t *testing.T) {
 	var out bytes.Buffer
 	printCustomMetrics(&out, decodeHistory(t, `{"customMetrics": [
