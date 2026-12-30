@@ -467,10 +467,11 @@ scripts, the auto-comparison snapshot, and verdict reasoning.
 tm history requests 1234 --failed                      # why did some fail?
 tm history requests 1234 --format csv -o requests.csv
 tm history requests 1234 --failed | jq -r .error | sort | uniq -c
+tm history requests 1234 --failed | jq -c 'select(.tags.type == "api")'
 ```
 
 One line per request, follow-ups included: time, status, error, latency
-by phase, bytes and failed checks. Only runs of a profile with
+by phase, bytes, failed checks and tags. Only runs of a profile with
 `httpOptions.requestLog` keep them. A run that sent more than that many
 keeps a sample with a larger share of the failed ones, so take rates and
 percentiles from `tm history get`. Raise `--timeout` for a large log
