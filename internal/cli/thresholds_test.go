@@ -176,6 +176,8 @@ func TestDescribeThreshold_PhasesBytesAndCustomMetrics(t *testing.T) {
 		`{"metric": "waiting", "stat": "p95", "op": "<", "value": 300.0, "actual": 412.5}`:                    "waiting p95 < 300ms (actual 412.5ms)",
 		`{"metric": "bytesReceived", "stat": "total", "op": "<", "value": 5.0E9, "actual": 1.2E3}`:            "bytesReceived total < 5000000000 B (actual 1200 B)",
 		`{"metric": "bytesSent", "stat": "perSecond", "op": "<", "value": 100, "actual": 99.5}`:               "bytesSent perSecond < 100 B/s (actual 99.5 B/s)",
+		`{"metric": "requests", "stat": "total", "op": ">=", "value": 1.0E3, "actual": 0.0}`:                  "requests total >= 1000 (actual 0)",
+		`{"metric": "requests", "stat": "perSecond", "op": ">=", "value": 5, "actual": 4.98, "step": "buy"}`:  "requests perSecond of step buy >= 5/s (actual 4.98/s)",
 		`{"metric": "custom", "name": "orders", "stat": "total", "op": ">=", "value": 100, "actual": null}`:   "custom orders total >= 100 (no data)",
 		`{"metric": "custom", "name": "orders", "stat": "perSecond", "op": ">", "value": 5, "actual": 2}`:     "custom orders perSecond > 5/s (actual 2/s)",
 		`{"metric": "custom", "name": "cached", "stat": "percent", "op": ">=", "value": 99, "actual": 99.26}`: "custom cached percent >= 99% (actual 99.26%)",
@@ -193,6 +195,7 @@ func TestDescribeThreshold_NamesTheTagsInOneOrder(t *testing.T) {
 		`{"metric": "p95", "op": "<", "value": 500, "actual": 640.5, "tags": {"type": "api", "status": "2xx", "Team": "pay"}}`: "p95 tagged Team=pay, status=2xx, type=api < 500ms (actual 640.5ms)",
 		`{"metric": "checks", "op": ">=", "value": 99, "actual": null, "step": "buy", "check": "ok", "tags": {"type": "api"}}`: "checks of check ok of step buy tagged type=api >= 99% (no data)",
 		`{"metric": "custom", "name": "hits", "stat": "avg", "op": "<", "value": 5, "actual": 2, "tags": {"type": "api"}}`:     "custom hits avg tagged type=api < 5 (actual 2)",
+		`{"metric": "requests", "stat": "total", "op": "<", "value": 10, "actual": 2, "tags": {"status": "5xx"}}`:              "requests total tagged status=5xx < 10 (actual 2)",
 		`{"metric": "p95", "op": "<", "value": 500, "actual": 1, "tags": null}`:                                                "p95 < 500ms (actual 1ms)",
 	}
 	for raw, want := range cases {

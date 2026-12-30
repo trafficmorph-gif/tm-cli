@@ -481,6 +481,7 @@ const (
 	P99           RunThresholdMetric = "p99"
 	PeakRps       RunThresholdMetric = "peakRps"
 	Receiving     RunThresholdMetric = "receiving"
+	Requests      RunThresholdMetric = "requests"
 	Sending       RunThresholdMetric = "sending"
 	Tls           RunThresholdMetric = "tls"
 	Waiting       RunThresholdMetric = "waiting"
@@ -518,6 +519,8 @@ func (e RunThresholdMetric) Valid() bool {
 	case PeakRps:
 		return true
 	case Receiving:
+		return true
+	case Requests:
 		return true
 	case Sending:
 		return true
@@ -1578,7 +1581,7 @@ type RunThreshold struct {
 	// DelayAbortSeconds With `abortOnFail`: seconds into the run before it may abort, so warm-up noise doesn't stop it (0-3600, default 10). It also waits for at least 50 samples of the metric, except for a `total`, which can't come back under its limit.
 	DelayAbortSeconds *int32 `json:"delayAbortSeconds,omitempty"`
 
-	// Metric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample (for a `step`, they are percentiles over the whole run). `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. `checks`: percent (0-100) of check evaluations that passed. `blocked`, `dns`, `connecting`, `tls`, `sending`, `waiting`, `receiving`: ms in that request phase, accurate to about 12%. `bytesSent`, `bytesReceived`: HTTP message bytes, counted as in the run's `httpStats`. Phases and bytes cover every request of the run, redirect hops and follow-ups included. `custom`: the metric `name` that the response script records with `metrics.count`, `trend`, `gauge` or `rate`.
+	// Metric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample (for a `step`, they are percentiles over the whole run). `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. `requests`: how many there were, 0 when none: the profile's own, counted when dispatched; with a `step`, that step's follow-ups; with `tags`, every request that has them. Ones that failed or were never sent count too, so add the tag `status`, such as `2xx`, to count only responses. `checks`: percent (0-100) of check evaluations that passed. `blocked`, `dns`, `connecting`, `tls`, `sending`, `waiting`, `receiving`: ms in that request phase, accurate to about 12%. `bytesSent`, `bytesReceived`: HTTP message bytes, counted as in the run's `httpStats`. Phases and bytes cover every request of the run, redirect hops and follow-ups included. `custom`: the metric `name` that the response script records with `metrics.count`, `trend`, `gauge` or `rate`.
 	Metric *RunThresholdMetric `json:"metric,omitempty"`
 
 	// Name `custom` only: the metric's name in the script. A metric the run never recorded has no data, so its threshold fails.
@@ -1590,20 +1593,20 @@ type RunThreshold struct {
 	// Scope What the threshold is on when the profile runs together with others (`scenarios`): omitted, the profile's own scenario; `test`, the whole test. Not with `step`, `check` or `custom`, which belong to one scenario. A run without other scenarios is the whole test, so there it makes no difference.
 	Scope *RunThresholdScope `json:"scope,omitempty"`
 
-	// Stat Which number of the metric to check. Phases: `p50`, `p95` (default) or `p99`. Bytes: `total` (default) or `perSecond`. `custom` requires one that fits how the script records the metric: `total` or `perSecond` for `metrics.count`; `avg`, `min`, `max`, `p50`, `p75`, `p95` or `p99` for `metrics.trend`; `last`, `min` or `max` for `metrics.gauge`; `percent` for `metrics.rate`. Not allowed with other metrics.
+	// Stat Which number of the metric to check. Phases: `p50`, `p95` (default) or `p99`. Bytes and `requests`: `total` (default) or `perSecond`. `custom` requires one that fits how the script records the metric: `total` or `perSecond` for `metrics.count`; `avg`, `min`, `max`, `p50`, `p75`, `p95` or `p99` for `metrics.trend`; `last`, `min` or `max` for `metrics.gauge`; `percent` for `metrics.rate`. Not allowed with other metrics.
 	Stat *string `json:"stat,omitempty"`
 
-	// Step Follow-up step to measure instead of the profile's own request. Only for latency, `errorRate` and `checks`. For `checks`, omit it to count every check, or give a step (`primary` for the profile's request) to count only that step's. With `tags`, all three read it as `checks` does: omitted, every request that has the tags.
+	// Step Follow-up step to measure instead of the profile's own request. Only for latency, `errorRate`, `requests` and `checks`. For `checks`, omit it to count every check, or give a step (`primary` for the profile's request) to count only that step's. With `tags`, all of them read it as `checks` does: omitted, every request that has the tags.
 	Step *string `json:"step,omitempty"`
 
-	// Tags Measure only the requests that have all of these tags (up to 5). The profile's own request has the tags in `httpOptions.tags`, a follow-up those its script gives it (`tags: {type: 'api'}`), and a value of a custom metric those of the request it was recorded for and its own (`metrics.trend(name, value, tags)`). Values must match exactly. The tag `status` is always there: the response's status, `200`, or its class, `2xx`; not with `errorRate`, which depends on it. Latencies are then percentiles over the whole run, accurate to about 2.5%. Not with `avgRps` and `peakRps`. No request with the tags is no data, so the threshold fails.
+	// Tags Measure only the requests that have all of these tags (up to 5). The profile's own request has the tags in `httpOptions.tags`, a follow-up those its script gives it (`tags: {type: 'api'}`), and a value of a custom metric those of the request it was recorded for and its own (`metrics.trend(name, value, tags)`). Values must match exactly. The tag `status` is always there: the response's status, `200`, or its class, `2xx`; not with `errorRate`, which depends on it. Latencies are then percentiles over the whole run, accurate to about 2.5%. Not with `avgRps` and `peakRps`. No request with the tags is no data, so the threshold fails; for `requests` it is 0.
 	Tags *map[string]string `json:"tags,omitempty"`
 
-	// Value Limit, in the metric's unit (ms, percent, requests/s, bytes or bytes/s; for `custom`, whatever the script records).
+	// Value Limit, in the metric's unit (ms, percent, requests, requests/s, bytes or bytes/s; for `custom`, whatever the script records).
 	Value *float64 `json:"value,omitempty"`
 }
 
-// RunThresholdMetric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample (for a `step`, they are percentiles over the whole run). `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. `checks`: percent (0-100) of check evaluations that passed. `blocked`, `dns`, `connecting`, `tls`, `sending`, `waiting`, `receiving`: ms in that request phase, accurate to about 12%. `bytesSent`, `bytesReceived`: HTTP message bytes, counted as in the run's `httpStats`. Phases and bytes cover every request of the run, redirect hops and follow-ups included. `custom`: the metric `name` that the response script records with `metrics.count`, `trend`, `gauge` or `rate`.
+// RunThresholdMetric Metric to check. `p50`, `p75`, `p95`, `p99`: latency in ms, as the run page shows it — a sample-weighted mean of 5-second bucket percentiles, so it can read far below the run-wide percentile on a spiky run, and requests that got no response add no sample (for a `step`, they are percentiles over the whole run). `errorRate`: percent (0-100) of requests that got a non-2xx status or no response. `avgRps`, `peakRps`: requests per second sent, counted when dispatched whether or not a response came back — they drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. `requests`: how many there were, 0 when none: the profile's own, counted when dispatched; with a `step`, that step's follow-ups; with `tags`, every request that has them. Ones that failed or were never sent count too, so add the tag `status`, such as `2xx`, to count only responses. `checks`: percent (0-100) of check evaluations that passed. `blocked`, `dns`, `connecting`, `tls`, `sending`, `waiting`, `receiving`: ms in that request phase, accurate to about 12%. `bytesSent`, `bytesReceived`: HTTP message bytes, counted as in the run's `httpStats`. Phases and bytes cover every request of the run, redirect hops and follow-ups included. `custom`: the metric `name` that the response script records with `metrics.count`, `trend`, `gauge` or `rate`.
 type RunThresholdMetric string
 
 // RunThresholdOp Comparison the metric must satisfy.

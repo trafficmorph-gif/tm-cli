@@ -264,9 +264,9 @@ paths:
       - Profiles
       summary: Replace a profile's thresholds
       description: |-
-        Sets the profile's pass/fail thresholds and leaves every other field alone — the way to keep thresholds in a repository and apply them from CI without resending the whole profile. Body: `{"thresholds": [{"metric": "p95", "op": "<", "value": 200}]}`; `[]` removes them. A body without `thresholds` (e.g. a mistyped key) is rejected with 400 rather than read as `[]`. Metrics: `p50`, `p75`, `p95`, `p99` (ms), `errorRate` (percent), `avgRps`, `peakRps`, `checks` (percent of checks passed), the request phases (`waiting`, `tls`, …, in ms), `bytesSent`, `bytesReceived`, and `custom`: a metric `name` the response script records. The last three kinds take a `stat`, e.g. `p95` or `total`. Operators: `<`, `<=`, `>`, `>=`. Up to 20. A threshold can measure a follow-up `step` (latency, `errorRate` and `checks`), one `check`, and with `abortOnFail` stop the run as soon as it fails.
+        Sets the profile's pass/fail thresholds and leaves every other field alone — the way to keep thresholds in a repository and apply them from CI without resending the whole profile. Body: `{"thresholds": [{"metric": "p95", "op": "<", "value": 200}]}`; `[]` removes them. A body without `thresholds` (e.g. a mistyped key) is rejected with 400 rather than read as `[]`. Metrics: `p50`, `p75`, `p95`, `p99` (ms), `errorRate` (percent), `avgRps`, `peakRps`, `requests` (how many), `checks` (percent of checks passed), the request phases (`waiting`, `tls`, …, in ms), `bytesSent`, `bytesReceived`, and `custom`: a metric `name` the response script records. The last three kinds and `requests` take a `stat`, e.g. `p95` or `total`. Operators: `<`, `<=`, `>`, `>=`. Up to 20. A threshold can measure a follow-up `step` (latency, `errorRate`, `requests` and `checks`), one `check`, and with `abortOnFail` stop the run as soon as it fails.
 
-        A run in progress keeps the thresholds it started with. A threshold whose metric has no data (e.g. a latency limit on a run where nothing got a response) fails.
+        A run in progress keeps the thresholds it started with. A threshold whose metric has no data (e.g. a latency limit on a run where nothing got a response) fails; only `requests` is 0 then.
       operationId: replaceThresholds
       parameters:
       - name: id
@@ -2508,14 +2508,18 @@ components:
             \ of requests that got a non-2xx status or no response. `avgRps`, `peakRps`:\
             \ requests per second sent, counted when dispatched whether or not a response\
             \ came back — they drop when a plan, profile or account limit throttles\
-            \ the run, not when the target fails, so pair them with `errorRate`. `checks`:\
-            \ percent (0-100) of check evaluations that passed. `blocked`, `dns`,\
-            \ `connecting`, `tls`, `sending`, `waiting`, `receiving`: ms in that request\
-            \ phase, accurate to about 12%. `bytesSent`, `bytesReceived`: HTTP message\
-            \ bytes, counted as in the run's `httpStats`. Phases and bytes cover every\
-            \ request of the run, redirect hops and follow-ups included. `custom`:\
-            \ the metric `name` that the response script records with `metrics.count`,\
-            \ `trend`, `gauge` or `rate`."
+            \ the run, not when the target fails, so pair them with `errorRate`. `requests`:\
+            \ how many there were, 0 when none: the profile's own, counted when dispatched;\
+            \ with a `step`, that step's follow-ups; with `tags`, every request that\
+            \ has them. Ones that failed or were never sent count too, so add the\
+            \ tag `status`, such as `2xx`, to count only responses. `checks`: percent\
+            \ (0-100) of check evaluations that passed. `blocked`, `dns`, `connecting`,\
+            \ `tls`, `sending`, `waiting`, `receiving`: ms in that request phase,\
+            \ accurate to about 12%. `bytesSent`, `bytesReceived`: HTTP message bytes,\
+            \ counted as in the run's `httpStats`. Phases and bytes cover every request\
+            \ of the run, redirect hops and follow-ups included. `custom`: the metric\
+            \ `name` that the response script records with `metrics.count`, `trend`,\
+            \ `gauge` or `rate`."
           example: p95
           enum:
           - p50
@@ -2525,6 +2529,7 @@ components:
           - errorRate
           - avgRps
           - peakRps
+          - requests
           - checks
           - blocked
           - dns
@@ -2547,17 +2552,17 @@ components:
           - '>='
         value:
           type: number
-          description: "Limit, in the metric's unit (ms, percent, requests/s, bytes\
-            \ or bytes/s; for `custom`, whatever the script records)."
+          description: "Limit, in the metric's unit (ms, percent, requests, requests/s,\
+            \ bytes or bytes/s; for `custom`, whatever the script records)."
           format: double
           example: 200
         step:
           type: string
           description: "Follow-up step to measure instead of the profile's own request.\
-            \ Only for latency, `errorRate` and `checks`. For `checks`, omit it to\
-            \ count every check, or give a step (`primary` for the profile's request)\
-            \ to count only that step's. With `tags`, all three read it as `checks`\
-            \ does: omitted, every request that has the tags."
+            \ Only for latency, `errorRate`, `requests` and `checks`. For `checks`,\
+            \ omit it to count every check, or give a step (`primary` for the profile's\
+            \ request) to count only that step's. With `tags`, all of them read it\
+            \ as `checks` does: omitted, every request that has the tags."
           example: checkout
         check:
           type: string
@@ -2581,9 +2586,9 @@ components:
         stat:
           type: string
           description: "Which number of the metric to check. Phases: `p50`, `p95`\
-            \ (default) or `p99`. Bytes: `total` (default) or `perSecond`. `custom`\
-            \ requires one that fits how the script records the metric: `total` or\
-            \ `perSecond` for `metrics.count`; `avg`, `min`, `max`, `p50`, `p75`,\
+            \ (default) or `p99`. Bytes and `requests`: `total` (default) or `perSecond`.\
+            \ `custom` requires one that fits how the script records the metric: `total`\
+            \ or `perSecond` for `metrics.count`; `avg`, `min`, `max`, `p50`, `p75`,\
             \ `p95` or `p99` for `metrics.trend`; `last`, `min` or `max` for `metrics.gauge`;\
             \ `percent` for `metrics.rate`. Not allowed with other metrics."
           example: p95
@@ -2614,7 +2619,7 @@ components:
               \ `200`, or its class, `2xx`; not with `errorRate`, which depends on\
               \ it. Latencies are then percentiles over the whole run, accurate to\
               \ about 2.5%. Not with `avgRps` and `peakRps`. No request with the tags\
-              \ is no data, so the threshold fails."
+              \ is no data, so the threshold fails; for `requests` it is 0."
             example: "{\"type\":\"api\"}"
           description: "Measure only the requests that have all of these tags (up\
             \ to 5). The profile's own request has the tags in `httpOptions.tags`,\
@@ -2625,7 +2630,7 @@ components:
             \ class, `2xx`; not with `errorRate`, which depends on it. Latencies are\
             \ then percentiles over the whole run, accurate to about 2.5%. Not with\
             \ `avgRps` and `peakRps`. No request with the tags is no data, so the\
-            \ threshold fails."
+            \ threshold fails; for `requests` it is 0."
           example:
             type: api
       description: "Pass/fail criterion checked against a run's final metrics. A run\

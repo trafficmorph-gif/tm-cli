@@ -652,7 +652,7 @@ func thresholdUnit(r map[string]interface{}) string {
 			return " B/s"
 		}
 		return " B"
-	case "custom":
+	case "custom", "requests":
 		return customStatUnit(stat)
 	default:
 		return ""

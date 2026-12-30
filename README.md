@@ -240,6 +240,7 @@ failing.
 | `p50` `p75` `p95` `p99` | ms | Response time percentiles, as shown on the run page* |
 | `errorRate` | % (0–100) | Requests with a non-2xx status or no response |
 | `avgRps` `peakRps` | requests/s | Requests sent, counted when dispatched whether or not a response came back. They drop when a plan, profile or account limit throttles the run, not when the target fails, so pair them with `errorRate`. On profiles with `loadModel: USERS` they are the throughput the users achieve, so they also drop when the target slows down |
+| `requests` | requests | How many there were, 0 when none: the profile's own or, with `step` or `tags`, those. Failed ones count too; add the tag `status`, e.g. `2xx`, to count only responses. `stat`: `total` (default) or `perSecond` |
 | `checks` | % (0–100) | Check results that passed — see [Checks](#checks--assertions-on-every-response) |
 | `blocked` `dns` `connecting` `tls` `sending` `waiting` `receiving` | ms | Time in that phase of a request, accurate to about 12%. `stat`: `p95` (default), `p50` or `p99` |
 | `bytesSent` `bytesReceived` | bytes | HTTP message bytes. `stat`: `total` (default) or `perSecond` |
@@ -270,7 +271,8 @@ fails: have the script count 0 as well, `metrics.count('errors', bad ? 1 : 0)`.
 
 Operators are `<`, `<=`, `>`, `>=`; up to 20 thresholds per profile. A
 threshold whose metric has no data — a latency limit on a run where
-nothing got a response — **fails** rather than passing on missing data.
+nothing got a response — **fails** rather than passing on missing data. For
+`requests` none is a number, 0.
 A run keeps the thresholds it started with, even if they are changed
 while it runs.
 
@@ -339,9 +341,9 @@ A threshold can also carry:
 
 | Field | Meaning |
 |---|---|
-| `step` | Measure a follow-up step of the response script instead of the profile's own request. Only for latency, `errorRate` and `checks`. For a step, latency percentiles are taken over the whole run. With `checks`, omit it to count every check, or name a step (`primary` for the profile's own request) to count only that step's checks |
+| `step` | Measure a follow-up step of the response script instead of the profile's own request. Only for latency, `errorRate`, `requests` and `checks`. For a step, latency percentiles are taken over the whole run. With `checks`, omit it to count every check, or name a step (`primary` for the profile's own request) to count only that step's checks |
 | `check` | `checks` only: measure the one check with this name |
-| `tags` | Measure only the requests with all of these tags (up to 5), e.g. `{"type": "api", "status": "2xx"}`; without a `step`, follow-ups included. The profile's own request gets its tags from `httpOptions.tags`, follow-ups and custom metrics from the response script; `status` is always there. Not with `avgRps` / `peakRps`, and `status` not with `errorRate`. When nothing has the tags there is no data, and the threshold fails |
+| `tags` | Measure only the requests with all of these tags (up to 5), e.g. `{"type": "api", "status": "2xx"}`; without a `step`, follow-ups included. The profile's own request gets its tags from `httpOptions.tags`, follow-ups and custom metrics from the response script; `status` is always there. Not with `avgRps` / `peakRps`, and `status` not with `errorRate`. When nothing has the tags there is no data, and the threshold fails; for `requests` it is 0 |
 | `abortOnFail` | Also evaluate the threshold while the run is live, about once a second, and stop the run as soon as it fails. Not allowed with `avgRps` / `peakRps` or the stat `perSecond`; a `total` or `max` needs `<` or `<=`, as it only rises, and a `min` `>` or `>=` |
 | `delayAbortSeconds` | With `abortOnFail`: seconds into the run before it may abort, so warm-up noise doesn't stop it (0–3600, default 10) |
 
