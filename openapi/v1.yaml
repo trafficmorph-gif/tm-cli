@@ -3184,9 +3184,9 @@ components:
         detail:
           type: string
           description: "Why the last export failed: `HTTP <status>`, `timeout`, `connection\
-            \ failed`, `TLS error`, `address not allowed`, `DNS lookup failed` or\
-            \ `export failed`. Null unless `FAILING`. Response bodies from the endpoint\
-            \ are never included."
+            \ failed`, `TLS error`, `address not allowed`, `DNS lookup failed`, `export\
+            \ failed`, or `The stored headers can't be read; set them again`. Null\
+            \ unless `FAILING`. Response bodies from the endpoint are never included."
         lastSuccessAt:
           type: string
           description: When an export last succeeded; null if none has.

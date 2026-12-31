@@ -1392,7 +1392,7 @@ type MetricsExportConfigRequestTemporality string
 
 // MetricsExportStatus Outcome of recent metrics exports.
 type MetricsExportStatus struct {
-	// Detail Why the last export failed: `HTTP <status>`, `timeout`, `connection failed`, `TLS error`, `address not allowed`, `DNS lookup failed` or `export failed`. Null unless `FAILING`. Response bodies from the endpoint are never included.
+	// Detail Why the last export failed: `HTTP <status>`, `timeout`, `connection failed`, `TLS error`, `address not allowed`, `DNS lookup failed`, `export failed`, or `The stored headers can't be read; set them again`. Null unless `FAILING`. Response bodies from the endpoint are never included.
 	Detail *string `json:"detail,omitempty"`
 
 	// LastSuccessAt When an export last succeeded; null if none has.
