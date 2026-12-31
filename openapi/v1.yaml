@@ -47,6 +47,10 @@ tags:
   description: "Traffic profile CRUD. A profile holds the target endpoint, RPS curve,\
     \ request body / headers, optional scripts, optional schedule, and alert policy\
     \ that drive each run."
+- name: Secrets
+  description: "Passwords, keys and tokens that the account's profiles use by name:\
+    \ `secrets.get('api-key')` in a script, `$$secret.api-key$$` in a request header\
+    \ or the body. Stored encrypted; no call returns a value."
 - name: Captures
   description: "JSONL traffic-capture import. Preview a captured trace and atomically\
     \ materialise detected endpoints as TrafficMorph profiles + variables sets. Useful\
@@ -71,6 +75,66 @@ tags:
 - name: Account
   description: "The calling account's plan, limits, usage and feature gates."
 paths:
+  /api/v1/secrets/{name}:
+    put:
+      tags:
+      - Secrets
+      summary: Add or replace a secret
+      description: "Stores the value encrypted, replacing one of the same name. A\
+        \ run reads the secrets it names once, as it starts, so one that is live keeps\
+        \ the old value. An account has at most 50 secrets of 16 KB each."
+      operationId: putSecret
+      parameters:
+      - name: name
+        in: path
+        description: "Secret name: 1-64 of `A-Z a-z 0-9 _ . -`, starting with a letter,\
+          \ digit or `_`."
+        required: true
+        schema:
+          type: string
+        example: api-key
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SecretRequest"
+        required: true
+      responses:
+        "400":
+          description: "The name or the value can't be used, or the account has 50\
+            \ secrets."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/SecretInfo"
+        "200":
+          description: "The secret now stored, without its value."
+          content:
+            '*/*':
+              schema:
+                $ref: "#/components/schemas/SecretInfo"
+    delete:
+      tags:
+      - Secrets
+      summary: Delete a secret
+      description: Refused while a profile or a script module uses it; the error names
+        them. Replacing its value always works.
+      operationId: deleteSecret
+      parameters:
+      - name: name
+        in: path
+        description: Secret name.
+        required: true
+        schema:
+          type: string
+        example: api-key
+      responses:
+        "400":
+          description: "It is still used, e.g. `{\"error\": \"Can't delete api-key:\
+            \ it is used by profile Checkout. Remove it there first, or replace its\
+            \ value.\"}`."
+        "204":
+          description: "Deleted, or there was none of that name."
   /api/v1/script-modules/{name}:
     get:
       tags:
@@ -1425,6 +1489,22 @@ paths:
             '*/*':
               schema:
                 $ref: "#/components/schemas/VariablesSetResponse"
+  /api/v1/secrets:
+    get:
+      tags:
+      - Secrets
+      summary: List the account's secrets
+      description: Their names and when each was last set. Values are never returned.
+      operationId: listSecrets
+      responses:
+        "200":
+          description: The secrets; may be empty.
+          content:
+            '*/*':
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SecretInfo"
   /api/v1/script-modules:
     get:
       tags:
@@ -2025,6 +2105,31 @@ paths:
           description: Domain removed.
 components:
   schemas:
+    SecretRequest:
+      required:
+      - value
+      type: object
+      properties:
+        value:
+          type: string
+          description: "Its value, at most 16 KB: a password, a token, or a private\
+            \ key in PEM. Stored encrypted, and used exactly as sent, a line break\
+            \ at its end included."
+          format: password
+      description: A secret to store.
+    SecretInfo:
+      type: object
+      properties:
+        name:
+          type: string
+          description: "The secret's name: `secrets.get('api-key')` in a script, or\
+            \ `$$secret.api-key$$` in a request header or the body, uses `api-key`."
+          example: api-key
+        updatedAt:
+          type: string
+          description: When its value was last set.
+          format: date-time
+      description: A secret of the account. Its value is never returned.
     ScriptModuleRequest:
       required:
       - source

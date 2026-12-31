@@ -102,6 +102,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newRunsCmd())
 	root.AddCommand(newHistoryCmd())
 	root.AddCommand(newModulesCmd())
+	root.AddCommand(newSecretsCmd())
 	root.AddCommand(newMetricsExportCmd())
 	return root
 }

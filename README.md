@@ -93,7 +93,8 @@ Commands that talk to the server — `tm profiles list|get`,
 `tm profiles checks show|set`,
 `tm runs start|stop|pause|resume`, `tm history get|requests`,
 `tm metrics-export show|set|test|delete`,
-`tm modules list|get|push|delete` — require both
+`tm modules list|get|push|delete`,
+`tm secrets list|set|delete` — require both
 an API key and a base URL. Offline / local commands (`tm version`,
 `tm help …`, `tm completion …`, any `--help` flow, plus the bare
 parent groups like `tm profiles`) work without configuration, so
@@ -505,6 +506,27 @@ tm modules delete helpers                            # refused while something i
 `push` replaces a module of the same name, and reads all the files before it
 sends the first. A syntax error is refused with its line; a missing import only
 when a run starts. A run in progress keeps the modules it started with.
+
+### Secrets
+
+Passwords, keys and tokens that the account's profiles use by name, as
+`secrets.get('api-key')` in a script or `$$secret.api-key$$` in a request header or
+the body:
+
+```bash
+tm secrets set api-key < key.txt                     # from standard input
+tm secrets set signing-key --file private.pem
+tm secrets set api-key --from-env PARTNER_API_KEY    # e.g. a masked CI variable
+tm secrets list                                      # names and dates
+tm secrets delete api-key                            # refused while a profile uses it
+```
+
+The value is never an argument, as arguments show in the process list and the
+shell's history, and no command prints one. `set` replaces a value, leaves out
+one line break at its end, and changes the runs that start after it. A value is
+UTF-8 text: encode a binary key, as
+`base64 < hmac.key | tr -d '\n' | tm secrets set hmac-key`, and decode it in the
+script with `encoding.b64decode`.
 
 ### Metrics export
 
