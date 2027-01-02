@@ -3,7 +3,7 @@
 #
 # Most common shape — gate the build on a regression verdict:
 #
-#   - uses: trafficmorph-gif/tm-cli/action@v0.6.1
+#   - uses: trafficmorph-gif/tm-cli/action@v0.7.0
 #     with:
 #       api-key: ${{ secrets.TRAFFICMORPH_API_KEY }}
 #       base-url: https://app.your-trafficmorph-host.com
